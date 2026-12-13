@@ -30,7 +30,7 @@ export async function render() {
   const goal = profile.weeklyGoalKm || 50;
   const C = 2 * Math.PI * 30;
 
-  root.innerHTML = `<div class="wrap">
+  root.innerHTML = `<div class="wrap wide"><div class="profile-grid"><div class="col">
     <div class="panel level">
       <svg class="ring" viewBox="0 0 74 74">
         <circle cx="37" cy="37" r="30" fill="none" stroke="var(--panel2)" stroke-width="8"/>
@@ -65,12 +65,13 @@ export async function render() {
       <div class="kpi"><b>${Math.round(totalAsc)}</b><span>m stoupání</span></div>
     </div>
 
+    </div><div class="col">
     <div class="panel">
       <h3>Odznaky (${(profile.badges || []).length}/${BADGES.length})</h3>
       <div class="badges">
-        ${BADGES.map((b) => `<div class="badge-card ${profile.badges?.includes(b.id) ? '' : 'locked'}"><span class="ic">${b.icon}</span>${b.label}</div>`).join('')}
+        ${BADGES.map((b) => `<div class="badge-card ${profile.badges?.includes(b.id) ? '' : 'locked'}"><span class="bic">${b.icon}</span>${b.label}</div>`).join('')}
       </div>
-    </div></div>`;
+    </div></div></div></div>`;
 
   const setGoal = (d) => { const p = loadProfile(); p.weeklyGoalKm = Math.max(10, (p.weeklyGoalKm || 50) + d); saveProfile(p); render(); };
   $('#gMinus', root).onclick = () => setGoal(-10);

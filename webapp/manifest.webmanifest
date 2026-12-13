@@ -1,12 +1,11 @@
 {
   "name": "CykloComp",
   "short_name": "CykloComp",
-  "description": "Aplikace pro cyklopočítač CykloComp (ESP32-C3) přes Bluetooth",
+  "description": "Aplikace pro cyklopočítač CykloComp (ESP32-C3) – USB kabel i Bluetooth, mapa a trasy",
   "lang": "cs",
   "start_url": "./#ride",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#04080f",
   "theme_color": "#04080f",
   "icons": [

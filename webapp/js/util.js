@@ -71,9 +71,9 @@ export function toast(msg, ms = 2600) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
-export function openModal(html, { onClose } = {}) {
+export function openModal(html, { onClose, wide = false } = {}) {
   const m = $('#modal');
-  m.innerHTML = `<div class="sheet">${html}</div>`;
+  m.innerHTML = `<div class="sheet ${wide ? 'wide' : ''}">${html}</div>`;
   m.classList.remove('hidden');
   const close = () => { m.classList.add('hidden'); m.innerHTML = ''; onClose && onClose(); };
   m.onclick = (e) => { if (e.target === m) close(); };

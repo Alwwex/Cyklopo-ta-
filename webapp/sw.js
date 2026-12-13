@@ -1,11 +1,12 @@
 // Service worker: aplikace funguje offline (i v terenu bez signalu),
 // mapove dlazdice ktere uz jsi videl se pamatuji.
-const VERSION = 'cc-v2.0.0';
+const VERSION = 'cc-v2.1.0';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/util.js', 'js/ble.js', 'js/demo.js', 'js/device.js', 'js/storage.js', 'js/theme.js',
+  'js/app.js', 'js/util.js', 'js/ble.js', 'js/serial.js', 'js/protocol.js', 'js/demo.js', 'js/device.js',
+  'js/storage.js', 'js/theme.js', 'js/icons.js', 'js/connect-ui.js',
   'js/gamification.js', 'js/routing.js', 'js/view-ride.js', 'js/view-map.js', 'js/view-history.js',
-  'js/view-profile.js', 'js/view-settings.js',
+  'js/view-profile.js', 'js/view-settings.js', 'js/view-wiring.js', 'js/view-console.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/fonts/DSEG7Classic-Bold.woff2',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];

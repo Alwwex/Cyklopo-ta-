@@ -3,6 +3,7 @@ import { bus, $, $$, toast, download } from './util.js';
 import { state, send, disconnect } from './device.js';
 import { loadSettings, saveSettings, loadRides, saveRide, clearRides, loadProfile, saveProfile } from './storage.js';
 import { applyTheme } from './theme.js';
+import { icon } from './icons.js';
 
 export const FIELD_OPTIONS = ['TRIP', 'ČAS', 'PRŮMĚR', 'MAX', 'VÝŠKA', 'ODOMETR', 'SATELITY', 'HODINY',
   'STOUPÁNÍ', 'SKLON', 'TEP', 'KADENCE', 'BATERIE', 'DO CÍLE'];
@@ -29,9 +30,10 @@ function render() {
   const app = loadSettings();
   const f = s.f || [0, 2, 3, 8];
 
-  root.innerHTML = `<div class="wrap">
+  const via = state.dev?.kind === 'usb' ? 'USB' : state.dev?.kind === 'ble' ? 'Bluetooth' : 'demo';
+  root.innerHTML = `<div class="wrap wide"><div class="settings-grid">
   <div class="panel ${online ? '' : 'disabled-block'}">
-    <h3>CykloComp ${online ? `· fw ${s.fw || '?'} · ${s.brd === 1 ? 'PCB' : 'breadboard'}` : '(nepřipojen)'}</h3>
+    <h3>CykloComp ${online ? `· fw ${s.fw || '?'} · ${s.brd === 1 ? 'PCB' : 'breadboard'} · ${via}` : '(nepřipojen)'}</h3>
     <div class="set-row" style="display:block">
       <label>Barevné téma displeje</label>
       <div class="theme-pick" style="margin-top:8px">
@@ -55,10 +57,11 @@ function render() {
     <div class="set-row"><div><label>Simulace GPS</label><div class="desc">testovací jízda bez signálu</div></div>${sw('sSim', s.sim === 1)}</div>
     <div class="set-row"><div><label>Nulovat trip</label></div><button class="chip" id="sReset">Nulovat</button></div>
     <div class="row" style="margin-top:12px">
-      <button class="btn ghost small" id="sDisc">Odpojit</button>
-      <button class="btn danger small" id="sOffNow">⏻ Vypnout CykloComp</button>
+      <button class="btn ghost small" id="sDisc">${icon('unplug')}Odpojit</button>
+      <button class="btn danger small" id="sOffNow">${icon('power')}Vypnout CykloComp</button>
     </div>
   </div>
+  <div class="settings-col">
 
   <div class="panel">
     <h3>Aplikace</h3>
@@ -72,8 +75,15 @@ function render() {
     <div class="set-row"><div><label>Smazat vše</label></div><button class="chip" id="aWipe">Smazat</button></div>
     <input type="file" id="aImportFile" accept="application/json" class="hidden">
   </div>
-  <p class="hint">CykloComp web app · data zůstávají jen v tomto telefonu.<br>Mapy © OpenStreetMap, trasy BRouter / OSRM.</p>
-  </div>`;
+  <div class="panel">
+    <h3>Hardware</h3>
+    <div class="set-row"><div><label>Zapojení a piny</label><div class="desc">nepájivé pole (breadboard) i CykloPCB</div></div>
+      <button class="chip" id="aWiring">${icon('wiring')}Otevřít</button></div>
+    <div class="set-row"><div><label>USB konzole</label><div class="desc">přímé příkazy a výpis z CykloCompu</div></div>
+      <button class="chip" id="aConsole">${icon('console')}Otevřít</button></div>
+  </div>
+  <p class="hint">CykloComp · data zůstávají jen v tomto zařízení.<br>Mapy © OpenStreetMap, trasy BRouter / OSRM.</p>
+  </div></div></div>`;
 
   const cmd = (c) => send(c).then(() => setTimeout(() => send('INFO').catch(() => {}), 150)).catch(() => {});
   $$('[data-thm]', root).forEach((b) => { b.onclick = () => { cmd(`THEME:${b.dataset.thm}`); if (state.status) state.status.thm = +b.dataset.thm; applyTheme(); render(); }; });
@@ -94,6 +104,8 @@ function render() {
   $('#sDisc', root).onclick = () => disconnect();
   $('#sOffNow', root).onclick = () => { if (confirm('Vypnout CykloComp? Zapneš ho tlačítkem MODE.')) send('PWROFF').catch(() => {}); };
 
+  $('#aWiring', root).onclick = () => bus.emit('goto', 'wiring');
+  $('#aConsole', root).onclick = () => bus.emit('goto', 'console');
   $('#aTheme', root).onchange = (e) => { saveSettings({ ...loadSettings(), appTheme: e.target.value }); applyTheme(); };
   $('#aDel', root).onchange = (e) => saveSettings({ ...loadSettings(), deleteAfterSync: e.target.checked });
   $('#aExport', root).onclick = async () => {

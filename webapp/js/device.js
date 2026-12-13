@@ -1,6 +1,7 @@
 // Spravce pripojeni + sdileny stav appky + synchronizace jizd z CykloCompu.
 import { bus, toast, openModal, escapeHtml } from './util.js';
 import { BleDevice, downloadRides } from './ble.js';
+import { SerialDevice } from './serial.js';
 import { DemoDevice } from './demo.js';
 import {
   loadRides, saveRide, loadProfile, saveProfile, loadSettings, loadSyncedKeys, saveSyncedKeys,
@@ -42,25 +43,46 @@ bus.on('telemetry', (t) => {
   prevRid = t.rid;
 });
 
-export async function connect(kind) {
+const DEVICES = { usb: SerialDevice, ble: BleDevice, demo: DemoDevice };
+
+// kind: 'usb' (kabel do pocitace), 'ble' (Bluetooth), 'demo'
+export async function connect(kind, opts) {
   if (state.dev) await state.dev.disconnect().catch(() => {});
-  state.dev = kind === 'demo' ? new DemoDevice() : new BleDevice();
+  state.dev = new DEVICES[kind]();
   try {
-    await state.dev.pick();
+    await state.dev.pick(opts);
   } catch (e) {
     state.dev = null;
     bus.emit('connection', 'disconnected');
-    if (e && e.name === 'NotFoundError') return; // uzivatel zavrel dialog
-    toast(`Připojení selhalo: ${e.message || e}`, 4000);
+    if (e && e.name === 'NotFoundError') {           // uzivatel zavrel dialog / nic nenaslo
+      if (kind === 'usb') toast('CykloComp nenalezen – připoj ho USB kabelem (datovým, ne jen nabíjecím)', 4500);
+      return;
+    }
+    toast(`Připojení selhalo: ${e.message || e}`, 4500);
   }
 }
 
+// bez klikani: nejdriv USB (uz povoleny port), pak naposledy pouzity Bluetooth
 export async function tryAutoConnect() {
-  if (!BleDevice.supported()) return;
-  const dev = new BleDevice();
-  state.dev = dev;
-  const ok = await dev.tryRemembered().catch(() => false);
-  if (!ok && state.dev === dev && state.conn !== 'connected') state.dev = null;
+  for (const Dev of [SerialDevice, BleDevice]) {
+    if (!Dev.supported() || state.conn === 'connected') continue;
+    const dev = new Dev();
+    state.dev = dev;
+    const ok = await dev.tryRemembered().catch(() => false);
+    if (ok) return;
+    if (state.dev === dev && state.conn !== 'connected') state.dev = null;
+  }
+}
+
+// zapojeni kabelu = pripojeni (port uz jednou povoleny)
+if (SerialDevice.supported()) {
+  navigator.serial.addEventListener('connect', async (e) => {
+    if (state.dev && state.conn !== 'disconnected') return;
+    const dev = new SerialDevice();
+    state.dev = dev;
+    const ok = await dev.tryRemembered(e.target).catch(() => false);
+    if (!ok && state.dev === dev && state.conn !== 'connected') state.dev = null;
+  });
 }
 
 export async function disconnect() {
@@ -153,7 +175,7 @@ export async function syncRides({ quiet = false } = {}) {
 }
 
 function showRewardModal(ride, res, count = 1) {
-  const badges = res.newBadges.map((b) => `<div class="badge-card"><span class="ic">${b.icon}</span>${escapeHtml(b.label)}</div>`).join('');
+  const badges = res.newBadges.map((b) => `<div class="badge-card"><span class="bic">${b.icon}</span>${escapeHtml(b.label)}</div>`).join('');
   openModal(`
     <div class="reward">
       <div class="muted small">${count > 1 ? `Staženo ${count} jízd · poslední:` : 'Jízda uložena'}</div>

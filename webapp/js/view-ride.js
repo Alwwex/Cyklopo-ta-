@@ -1,7 +1,12 @@
-// JIZDA - palubni deska ve stylu displeje (oblouk rychlosti + dlazdice).
+// JIZDA - palubni deska ve stylu displeje (oblouk rychlosti + dlazdice),
+// na pocitaci navic ziva mapa s projetou stopou a naplanovanou trasou.
+/* global L */
 import { bus, $, fmtTime, fmtNum, cssVar, lerpColor, openModal } from './util.js';
-import { state, connect, send } from './device.js';
-import { BleDevice } from './ble.js';
+import { state, send } from './device.js';
+import { icon } from './icons.js';
+import { connectOptions, bindConnectOptions } from './connect-ui.js';
+import { LAYERS } from './view-map.js';
+import { loadSettings, loadPlan } from './storage.js';
 
 const SEGS = 45;
 const CX = 120, CY = 118, R_OUT = 110, R_IN = 94;
@@ -10,6 +15,7 @@ let segEls = [];
 let gaugeMax = 60;
 let litCount = -1;
 let wakeLock = null;
+let live = null;   // { map, pos, line, route, follow }
 
 function segPath(i) {
   const a0 = ((135 + i * 6 + 0.6) * Math.PI) / 180;
@@ -51,53 +57,68 @@ const TILES = [
 
 export function initRide(el) {
   root = el;
-  const bleOk = BleDevice.supported();
   root.innerHTML = `
-  <div class="wrap">
-    <section id="rideOffline" class="hero">
-      <svg viewBox="0 0 120 80" width="150" aria-hidden="true">
-        <path d="M14 66 A46 46 0 1 1 106 66" fill="none" stroke="var(--track)" stroke-width="10"/>
-        <path d="M14 66 A46 46 0 0 1 60 20" fill="none" stroke="var(--accent)" stroke-width="10"/>
-        <text x="60" y="64" text-anchor="middle" font-family="DSEG7" font-size="22" fill="var(--text)">24.5</text>
+  <section id="rideOffline" class="hero">
+    <div class="hero-art">
+      <svg viewBox="0 0 120 84" aria-hidden="true">
+        <defs><linearGradient id="hg" x1="0" x2="1"><stop offset="0" stop-color="var(--g-lo)"/><stop offset=".55" stop-color="var(--g-mid)"/><stop offset="1" stop-color="var(--accent)"/></linearGradient></defs>
+        <path d="M14 70 A46 46 0 1 1 106 70" fill="none" stroke="var(--track)" stroke-width="9" stroke-linecap="round"/>
+        <path class="hero-arc" d="M14 70 A46 46 0 0 1 84 30" fill="none" stroke="url(#hg)" stroke-width="9" stroke-linecap="round"/>
+        <text x="60" y="66" text-anchor="middle" font-family="DSEG7" font-size="21" fill="var(--text)">24.5</text>
       </svg>
-      <h2>Připoj svůj CykloComp</h2>
-      <p>${bleOk ? 'Zapni CykloComp a klepni na Připojit. Telefon si ho příště najde sám.'
-        : 'Tento prohlížeč neumí Bluetooth (Web Bluetooth). Na Androidu otevři appku v <b>Chrome</b>. Na iPhonu použij prohlížeč <b>Bluefy</b>. Demo funguje všude.'}</p>
-      <button class="btn" id="btnConnect" ${bleOk ? '' : 'disabled'}>Připojit CykloComp</button>
-      <div style="height:10px"></div>
-      <button class="btn ghost" id="btnDemo">Vyzkoušet demo (bez hardwaru)</button>
-    </section>
+    </div>
+    <h2>Připoj svůj CykloComp</h2>
+    <p>Rychlost, mapa, trasy a historie jízd – přes USB kabel nebo Bluetooth.</p>
+    ${connectOptions()}
+  </section>
 
-    <section id="rideOnline" class="hidden">
-      <div class="status-strip" id="strip"></div>
-      <div class="gauge-wrap">
-        ${gaugeSvg()}
-        <div class="speed">
-          <div class="msg" id="spMsg"></div>
-          <div class="num" id="spNum"><span class="ghost">88.8</span><span class="val" id="spVal">0.0</span></div>
-          <div class="unit">km/h</div>
+  <section id="rideOnline" class="dash hidden">
+    <div class="dash-left">
+      <div class="panel gauge-card">
+        <div class="status-strip" id="strip"></div>
+        <div class="gauge-wrap">
+          ${gaugeSvg()}
+          <div class="speed">
+            <div class="msg" id="spMsg"></div>
+            <div class="num" id="spNum"><span class="ghost">88.8</span><span class="val" id="spVal">0.0</span></div>
+            <div class="unit">km/h</div>
+          </div>
+          <div class="ride-time" id="rideTime">0:00</div>
         </div>
-        <div class="ride-time" id="rideTime">0:00</div>
+        <div class="ride-actions" id="actions"></div>
+        <div class="row ride-tools">
+          <button class="btn ghost small" id="btnWake">${icon('sun')}<span>Nezhasínat</span></button>
+          <button class="btn ghost small" id="btnScreen">${icon('screen')}<span>Obrazovka CykloCompu</span></button>
+        </div>
       </div>
       <div class="tiles">
         ${TILES.map(([k, l, u]) => `<div class="tile"><div class="l">${l}</div><div class="v"><span id="t_${k}">--</span><small>${u}</small></div></div>`).join('')}
       </div>
-      <div class="ride-actions" id="actions"></div>
-      <div class="row" style="margin-top:10px">
-        <button class="btn ghost small" id="btnWake">☀ Nezhasínat displej</button>
-        <button class="btn ghost small" id="btnScreen">⇆ Obrazovka CykloCompu</button>
+    </div>
+    <div class="panel dash-map">
+      <div id="liveMap"></div>
+      <div class="live-top"><span class="live-dot"></span><span id="liveTxt">čekám na GPS</span></div>
+      <div class="live-actions">
+        <button class="fab small on" id="liveFollow" title="Sledovat polohu">${icon('locate')}</button>
+        <button class="fab small" id="liveOpen" title="Otevřít mapu">${icon('external')}</button>
       </div>
-    </section>
-  </div>`;
+    </div>
+  </section>`;
 
   segEls = [...root.querySelectorAll('.seg')];
-  $('#btnConnect', root).onclick = () => connect('ble');
-  $('#btnDemo', root).onclick = () => connect('demo');
+  bindConnectOptions($('#rideOffline', root));
   $('#btnWake', root).onclick = toggleWake;
   $('#btnScreen', root).onclick = () => {
     const scr = ((state.status?.scr ?? 0) + 1) % 4;
     send(`SCREEN:${scr}`).catch(() => {});
     if (state.status) state.status.scr = scr;
+  };
+  $('#liveOpen', root).onclick = () => bus.emit('goto', 'map');
+  $('#liveFollow', root).onclick = () => {
+    if (!live) return;
+    live.follow = !live.follow;
+    $('#liveFollow', root).classList.toggle('on', live.follow);
+    if (live.follow && state.tel?.fix) live.map.setView([state.tel.lat, state.tel.lng], Math.max(live.map.getZoom(), 15));
   };
 
   bus.on('connection', renderConn);
@@ -107,7 +128,14 @@ export function initRide(el) {
     $('#t_grd').textContent = fmtNum(s.grd, 1);
   });
   bus.on('theme', () => { litCount = -1; if (state.tel) renderTel(state.tel); });
+  bus.on('plan', drawLiveRoute);
+  bus.on('layer', () => { if (live) setLiveLayer(); });
+  window.addEventListener('resize', () => { ensureLiveMap(); live?.map.invalidateSize(); });
   renderConn(state.conn);
+}
+
+export function onShowRide() {
+  setTimeout(() => { ensureLiveMap(); live?.map.invalidateSize(); }, 30);
 }
 
 function rebuildGauge() {
@@ -121,11 +149,53 @@ function renderConn(c) {
   const online = c === 'connected' || (c === 'connecting' && state.tel);
   $('#rideOffline', root).classList.toggle('hidden', online);
   $('#rideOnline', root).classList.toggle('hidden', !online);
-  $('#btnConnect', root).textContent = c === 'connecting' ? 'Připojuji…' : 'Připojit CykloComp';
-  if (online && state.tel) renderTel(state.tel);
-  else if (online) renderActions(false, false);
+  root.classList.toggle('centered', !online);
+  if (online) {
+    if (state.tel) renderTel(state.tel);
+    else renderActions(false, false);
+    setTimeout(() => { ensureLiveMap(); live?.map.invalidateSize(); }, 30);
+  }
 }
 
+// ---------- ziva mapa (jen kdyz je videt - na pocitaci) ----------
+function setLiveLayer() {
+  const l = LAYERS[loadSettings().mapLayer] || LAYERS.cyclosm;
+  if (live.tiles) live.map.removeLayer(live.tiles);
+  live.tiles = L.tileLayer(l.url, { maxZoom: l.max, subdomains: 'abc', crossOrigin: true }).addTo(live.map);
+}
+
+function ensureLiveMap() {
+  const el = $('#liveMap', root);
+  if (live || !el || !el.offsetParent || typeof L === 'undefined') return;
+  const map = L.map(el, { zoomControl: false, attributionControl: false }).setView([50.0755, 14.4378], 14);
+  live = { map, follow: true };
+  setLiveLayer();
+  live.route = L.polyline([], { color: '#3c8cff', weight: 5, opacity: 0.85 }).addTo(map);
+  live.line = L.polyline(state.ridden, { color: '#ff7a1a', weight: 5 }).addTo(map);
+  live.pos = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="pos-marker"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: false });
+  map.on('dragstart', () => { live.follow = false; $('#liveFollow', root).classList.remove('on'); });
+  drawLiveRoute();
+  if (state.tel?.fix) updateLive(state.tel);
+}
+
+function drawLiveRoute() {
+  if (!live) return;
+  const plan = loadPlan();
+  live.route.setLatLngs((plan.route || []).map((p) => [p.lat, p.lng]));
+  if (!state.tel?.fix && plan.route?.length > 1) live.map.fitBounds(live.route.getBounds(), { padding: [30, 30] });
+}
+
+function updateLive(t) {
+  $('#liveTxt', root).textContent = `${t.lat.toFixed(5)}° N  ${t.lng.toFixed(5)}° E`;
+  root.querySelector('.live-dot')?.classList.add('on');
+  if (!live) return;
+  live.pos.setLatLng([t.lat, t.lng]);
+  if (!live.map.hasLayer(live.pos)) { live.pos.addTo(live.map); live.map.setView([t.lat, t.lng], 15); }
+  live.line.setLatLngs(state.ridden);
+  if (live.follow) live.map.panTo([t.lat, t.lng], { animate: true });
+}
+
+// ---------- budik + dlazdice ----------
 function segColor(i) {
   const t = i / (SEGS - 1);
   const lo = cssVar('--g-lo'), mid = cssVar('--g-mid'), hi = cssVar('--g-hi');
@@ -136,7 +206,7 @@ function renderGauge(kmh) {
   const n = Math.max(0, Math.min(SEGS, Math.round((kmh / gaugeMax) * SEGS)));
   if (n === litCount) return;
   const track = cssVar('--track');
-  segEls.forEach((el, i) => { el.setAttribute('fill', i < n ? segColor(i) : track); });
+  segEls.forEach((el, i) => { el.setAttribute('fill', i < n ? segColor(i) : track); el.classList.toggle('lit', i < n); });
   litCount = n;
 }
 
@@ -168,13 +238,15 @@ function renderTel(t) {
   $('#t_cad').textContent = t.cad ? t.cad : '--';
   $('#t_bat').textContent = t.bat == null || t.bat < 0 ? '--' : t.bat > 100 ? 'USB' : t.bat;
 
-  const strip = $('#strip', root);
-  strip.innerHTML = `
+  const k = state.dev?.kind;
+  $('#strip', root).innerHTML = `
     ${t.rid ? (t.pau ? '<span class="badge pause">❚❚ PAUZA</span>' : '<span class="badge rec">ZÁZNAM</span>') : '<span class="badge">STOP</span>'}
-    <span class="badge">🛰 ${fix ? `${t.sat} sat` : 'hledám'}</span>
-    ${state.dev?.kind === 'demo' ? '<span class="badge">DEMO</span>' : ''}
-    ${state.syncing ? '<span class="badge">⇅ synchronizuji</span>' : ''}`;
+    <span class="badge">${icon('sat')}${fix ? `${t.sat} sat` : 'hledám'}</span>
+    <span class="badge">${k === 'usb' ? `${icon('usb')}USB` : k === 'ble' ? `${icon('bluetooth')}BT` : `${icon('demo')}DEMO`}</span>
+    ${state.syncing ? `<span class="badge">${icon('sync')}sync</span>` : ''}`;
   renderActions(t.rid === 1, t.pau === 1);
+  if (fix) updateLive(t);
+  else $('#liveTxt', root).textContent = 'čekám na GPS';
 }
 
 let lastActions = '';
@@ -184,12 +256,12 @@ function renderActions(rec, paused) {
   lastActions = key;
   const a = $('#actions', root);
   if (!rec) {
-    a.innerHTML = '<button class="btn" id="aStart">▶ ZAČÍT JÍZDU</button>';
+    a.innerHTML = `<button class="btn go" id="aStart">${icon('play')}ZAČÍT JÍZDU</button>`;
     $('#aStart', a).onclick = () => send('RIDE:START').catch(() => {});
   } else {
     a.innerHTML = `<div class="row">
-      <button class="btn ghost" id="aPause">${paused ? '▶ POKRAČOVAT' : '❚❚ PAUZA'}</button>
-      <button class="btn danger" id="aStop">■ UKONČIT</button></div>`;
+      <button class="btn ghost" id="aPause">${paused ? `${icon('play')}POKRAČOVAT` : `${icon('pause')}PAUZA`}</button>
+      <button class="btn danger" id="aStop">${icon('stop')}UKONČIT</button></div>`;
     $('#aPause', a).onclick = () => send(paused ? 'RIDE:RESUME' : 'RIDE:PAUSE').catch(() => {});
     $('#aStop', a).onclick = () => {
       const m = openModal(`<h2>Ukončit jízdu?</h2><p class="muted">Jízda se uloží v CykloCompu a stáhne do historie.</p>
@@ -205,8 +277,8 @@ async function toggleWake() {
     if (wakeLock) { await wakeLock.release(); wakeLock = null; }
     else if ('wakeLock' in navigator) {
       wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; b.classList.remove('on'); b.textContent = '☀ Nezhasínat displej'; });
+      wakeLock.addEventListener('release', () => { wakeLock = null; b.classList.remove('on'); });
     }
   } catch (e) { console.warn(e); }
-  b.textContent = wakeLock ? '☀ Displej nezhasne ✓' : '☀ Nezhasínat displej';
+  b.classList.toggle('on', !!wakeLock);
 }

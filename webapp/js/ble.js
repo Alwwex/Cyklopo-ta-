@@ -1,15 +1,13 @@
 // Web Bluetooth spojeni s CykloComp (Chrome / Edge na Androidu a na PC).
 // Protokol je stejny jako pro React Native appku - viz README v koreni repa.
 import { bus, sleep, withTimeout } from './util.js';
+import { sendPoints, syncTag } from './protocol.js';
 
 export const SERVICE_UUID = 'a5c40001-2f0b-4f6e-9d3a-8c1e2b7d9f10';
 const TELEMETRY_UUID = 'a5c40002-2f0b-4f6e-9d3a-8c1e2b7d9f10';
 const COMMAND_UUID = 'a5c40003-2f0b-4f6e-9d3a-8c1e2b7d9f10';
 const STATUS_UUID = 'a5c40004-2f0b-4f6e-9d3a-8c1e2b7d9f10';
 const BULK_UUID = 'a5c40005-2f0b-4f6e-9d3a-8c1e2b7d9f10';
-
-// prikazy drzime pod 180 B - projdou i pri malem MTU (Android pak udela "long write")
-const MAX_CMD_LEN = 180;
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -42,7 +40,7 @@ export class BleDevice {
     return typeof navigator !== 'undefined' && !!navigator.bluetooth;
   }
 
-  get name() { return this.device?.name || 'CykloComp'; }
+  get name() { return `${this.device?.name || 'CykloComp'} · Bluetooth`; }
 
   // vyber zarizeni v systemovem dialogu (musi byt vyvolano klepnutim)
   async pick() {
@@ -159,7 +157,7 @@ export class BleDevice {
   // dotaz pres "bulk" charakteristiku: posli SYNC:xxx a cti, dokud neprijde odpoved na nas dotaz
   async bulk(arg) {
     if (!this.ch.blk) throw new Error('Firmware neumi synchronizaci (aktualizuj na v2)');
-    const tag = arg.split(':').slice(0, 3).join(':');
+    const tag = syncTag(arg);
     await this.send(`SYNC:${arg}`);
     for (let i = 0; i < 40; i++) {
       const v = await this.q.run(() => this.ch.blk.readValue());
@@ -172,25 +170,8 @@ export class BleDevice {
     throw new Error(`Bez odpovedi na SYNC:${arg}`);
   }
 
-  async sendPoints(points, prefix, beginCmd, endCmd, onProgress) {
-    await this.send(beginCmd);
-    let buf = '';
-    let sent = 0;
-    const flush = async () => {
-      if (!buf) return;
-      await this.send(prefix + buf);
-      buf = '';
-      onProgress && onProgress(sent / points.length);
-    };
-    for (const p of points) {
-      const entry = `${p.lat.toFixed(5)},${p.lng.toFixed(5)};`;
-      if (prefix.length + buf.length + entry.length > MAX_CMD_LEN) await flush();
-      buf += entry;
-      sent++;
-    }
-    await flush();
-    await this.send(endCmd);
-    onProgress && onProgress(1);
+  sendPoints(points, prefix, beginCmd, endCmd, onProgress) {
+    return sendPoints(this, points, prefix, beginCmd, endCmd, onProgress);
   }
 }
 

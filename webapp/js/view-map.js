@@ -1,10 +1,11 @@
-// MAPA - zivá poloha, projeta stopa, planovani trasy (BRouter), import GPX,
-// odeslani trasy + okolnich ulic do CykloCompu.
+// MAPA - ziva poloha, projeta stopa, planovani trasy (BRouter), hledani mist,
+// import GPX, odeslani trasy + okolnich ulic do CykloCompu.
 /* global L */
-import { bus, $, toast, openModal, polylineLengthM } from './util.js';
+import { bus, $, toast, openModal, polylineLengthM, escapeHtml } from './util.js';
 import { state } from './device.js';
 import { computeRoute, reducePoints, fetchStreets, flattenSegments, ROUTE_PROFILES } from './routing.js';
 import { loadPlan, savePlan, loadSettings, saveSettings } from './storage.js';
+import { icon } from './icons.js';
 
 export const LAYERS = {
   cyclosm: { label: 'CyclOSM', url: 'https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png', attr: '© OpenStreetMap, CyclOSM', max: 20 },
@@ -12,60 +13,69 @@ export const LAYERS = {
   topo: { label: 'Topo', url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', attr: '© OpenStreetMap, OpenTopoMap', max: 17 },
 };
 
-let map, tileLayer, posMarker, riddenLine, routeLine, wpLayer;
+const wide = () => window.matchMedia('(min-width: 900px)').matches;
+
+let map, tileLayer, posMarker, riddenLine, routeLine, wpLayer, viewEl;
 let plan = loadPlan();
 let planning = false;
 let follow = true;
 let debounce = null;
 let profile = loadSettings().routeProfile;
+let searchTimer = null;
 
 export function initMap(el) {
+  viewEl = el;
   el.innerHTML = `
     <div id="map"></div>
-    <div class="map-top">
-      <div class="stats">
-        <span id="mDist">0<small>km</small></span>
-        <span id="mAsc">0<small>m ↑</small></span>
-        <span id="mSrc" class="muted small"></span>
-        <span style="margin-left:auto"></span>
-        <button class="chip" id="mGpx">📂 GPX</button>
+    <div class="map-panel">
+      <div class="map-top">
+        <div class="map-search">
+          ${icon('search')}
+          <input id="mSearch" type="search" placeholder="Hledat místo…" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="search-res hidden" id="mResults"></div>
+        <div class="stats">
+          <span id="mDist">0<small>km</small></span>
+          <span id="mAsc">0<small>m ↑</small></span>
+          <span id="mSrc" class="muted small"></span>
+          <span style="margin-left:auto"></span>
+          <button class="chip" id="mGpx" title="Načíst trasu z GPX souboru">${icon('file')}GPX</button>
+        </div>
+        <div class="chips" id="mProfiles"></div>
+        <div class="elev hidden" id="mElev"></div>
+        <p class="plan-hint" id="mHint">Klikni na <b>Plánovat</b> a pak do mapy – body trasy jde přetahovat. Trasa se počítá po cyklostezkách a cestách (BRouter).</p>
+        <input type="file" id="gpxFile" accept=".gpx,application/gpx+xml" class="hidden">
       </div>
-      <div class="chips" id="mProfiles"></div>
-      <div class="elev hidden" id="mElev"></div>
-      <input type="file" id="gpxFile" accept=".gpx,application/gpx+xml" class="hidden">
+      <div class="map-bottom">
+        <button class="btn ghost" id="mPlan">${icon('plan')}<span>Plánovat</span></button>
+        <button class="btn ghost" id="mUndo" title="Zpět (⌘Z)">${icon('undo')}<span>Zpět</span></button>
+        <button class="btn ghost" id="mClear">${icon('trash')}<span>Smazat</span></button>
+        <button class="btn" id="mSend">${icon('send')}<span>Odeslat</span></button>
+      </div>
     </div>
     <div class="map-fab">
-      <button class="fab" id="fabLayer" title="Vrstva mapy">🗺</button>
-      <button class="fab on" id="fabFollow" title="Sledovat polohu">◎</button>
-    </div>
-    <div class="map-bottom">
-      <button class="btn ghost" id="mPlan">✎ Plánovat</button>
-      <button class="btn ghost" id="mUndo">↶ Zpět</button>
-      <button class="btn ghost" id="mClear">✕ Smazat</button>
-      <button class="btn" id="mSend">Odeslat ➜</button>
+      <button class="fab" id="fabLayer" title="Vrstva mapy">${icon('layers')}</button>
+      <button class="fab on" id="fabFollow" title="Sledovat polohu">${icon('locate')}</button>
     </div>`;
 
   map = L.map($('#map', el), { zoomControl: false, attributionControl: true }).setView([50.0755, 14.4378], 13);
+  if (wide()) L.control.zoom({ position: 'bottomright' }).addTo(map);
   setLayer(loadSettings().mapLayer);
   wpLayer = L.layerGroup().addTo(map);
-  routeLine = L.polyline([], { color: '#1e6cf0', weight: 6, opacity: 0.9 }).addTo(map);
+  routeLine = L.polyline([], { color: '#3c8cff', weight: 6, opacity: 0.92 }).addTo(map);
   riddenLine = L.polyline([], { color: '#ff7a1a', weight: 5 }).addTo(map);
   posMarker = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="pos-marker"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: false });
 
   map.on('click', (e) => {
+    hideResults();
     if (!planning) return;
     plan.waypoints.push({ lat: e.latlng.lat, lng: e.latlng.lng });
     planChanged();
   });
   map.on('dragstart', () => { follow = false; $('#fabFollow').classList.remove('on'); });
 
-  $('#mPlan', el).onclick = () => {
-    planning = !planning;
-    $('#mPlan').textContent = planning ? '✓ Hotovo' : '✎ Plánovat';
-    $('#mPlan').classList.toggle('on', planning);
-    if (planning) { follow = false; $('#fabFollow').classList.remove('on'); toast('Klepej do mapy a přidávej body trasy'); }
-  };
-  $('#mUndo', el).onclick = () => { plan.waypoints.pop(); planChanged(); };
+  $('#mPlan', el).onclick = () => setPlanning(!planning);
+  $('#mUndo', el).onclick = undo;
   $('#mClear', el).onclick = () => {
     plan = { waypoints: [], route: [], distanceM: 0, ascentM: 0, elevations: [] };
     savePlan(plan); drawPlan();
@@ -83,14 +93,31 @@ export function initMap(el) {
     const next = keys[(keys.indexOf(s.mapLayer) + 1) % keys.length];
     saveSettings({ ...s, mapLayer: next });
     setLayer(next);
+    bus.emit('layer', next);
     toast(`Mapa: ${LAYERS[next].label}`);
   };
   $('#mGpx', el).onclick = () => $('#gpxFile').click();
   $('#gpxFile', el).onchange = importGpx;
+  $('#mSearch', el).addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    const q = e.target.value.trim();
+    if (q.length < 3) { hideResults(); return; }
+    searchTimer = setTimeout(() => search(q), 450);   // Nominatim: max 1 dotaz/s
+  });
+  $('#mSearch', el).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { clearTimeout(searchTimer); search(e.target.value.trim(), true); }
+    if (e.key === 'Escape') { e.target.value = ''; hideResults(); }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (!el.offsetParent || e.target.closest('input, textarea, select')) return;
+    if (e.key === 'Escape' && planning) setPlanning(false);
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  });
 
   renderProfiles();
   drawPlan();
-  if (plan.route.length > 1) map.fitBounds(L.latLngBounds(plan.route.map((p) => [p.lat, p.lng])), { padding: [40, 140] });
+  if (plan.route.length > 1) fitRoute(plan.route);
 
   bus.on('telemetry', (t) => {
     if (t.fix !== 1) return;
@@ -106,6 +133,31 @@ export function onShowMap() {
     map.invalidateSize();
     if (follow && state.tel?.fix) map.setView([state.tel.lat, state.tel.lng], Math.max(map.getZoom(), 15));
   }, 50);
+}
+
+function fitRoute(route) {
+  const b = L.latLngBounds(route.map((p) => [p.lat, p.lng]));
+  if (wide()) map.fitBounds(b, { paddingTopLeft: [420, 40], paddingBottomRight: [70, 40] });
+  else map.fitBounds(b, { padding: [40, 140] });
+}
+
+function setPlanning(on) {
+  planning = on;
+  const b = $('#mPlan');
+  b.innerHTML = planning ? `${icon('check')}<span>Hotovo</span>` : `${icon('plan')}<span>Plánovat</span>`;
+  b.classList.toggle('on', planning);
+  viewEl.classList.toggle('planning', planning);
+  if (planning) {
+    follow = false;
+    $('#fabFollow').classList.remove('on');
+    toast(wide() ? 'Klikej do mapy a přidávej body trasy (Esc = hotovo)' : 'Klepej do mapy a přidávej body trasy');
+  }
+}
+
+function undo() {
+  if (!plan.waypoints.length) return;
+  plan.waypoints.pop();
+  planChanged();
 }
 
 function setLayer(key) {
@@ -127,6 +179,44 @@ function renderProfiles() {
   });
 }
 
+// ---------- hledani mist (OpenStreetMap Nominatim) ----------
+function hideResults() { $('#mResults')?.classList.add('hidden'); }
+
+async function search(q, jump = false) {
+  if (q.length < 2) return;
+  const box = $('#mResults');
+  try {
+    const c = map.getCenter();
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=cs&q=${encodeURIComponent(q)}`
+      + `&viewbox=${c.lng - 2},${c.lat + 1.2},${c.lng + 2},${c.lat - 1.2}`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`hledání ${res.status}`);
+    const items = await res.json();
+    if (!items.length) { box.innerHTML = '<div class="empty small">Nic nenalezeno</div>'; box.classList.remove('hidden'); return; }
+    if (jump) { goTo(items[0]); return; }
+    box.innerHTML = items.map((it, i) => {
+      const [name, ...rest] = it.display_name.split(', ');
+      return `<button data-i="${i}"><b>${escapeHtml(name)}</b><span>${escapeHtml(rest.slice(0, 3).join(', '))}</span></button>`;
+    }).join('');
+    box.classList.remove('hidden');
+    box.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => goTo(items[+b.dataset.i]); });
+  } catch (e) {
+    toast(`Hledání nefunguje: ${e.message}`);
+  }
+}
+
+function goTo(it) {
+  hideResults();
+  $('#mSearch').value = it.display_name.split(', ')[0];
+  follow = false;
+  $('#fabFollow').classList.remove('on');
+  const bb = it.boundingbox?.map(Number);
+  if (bb && bb.length === 4) map.fitBounds([[bb[0], bb[2]], [bb[1], bb[3]]], { maxZoom: 16 });
+  else map.setView([+it.lat, +it.lon], 15);
+  if (planning) { plan.waypoints.push({ lat: +it.lat, lng: +it.lon }); planChanged(); }
+}
+
+// ---------- planovani ----------
 function planChanged() {
   drawPlan();
   clearTimeout(debounce);
@@ -167,7 +257,9 @@ function drawPlan() {
   $('#mDist').innerHTML = `${(plan.distanceM / 1000).toFixed(1)}<small>km</small>`;
   $('#mAsc').innerHTML = `${Math.round(plan.ascentM || 0)}<small>m ↑</small>`;
   $('#mSrc').textContent = plan.source && plan.route.length ? plan.source : '';
+  $('#mHint').classList.toggle('hidden', plan.waypoints.length > 1);
   drawElevation();
+  bus.emit('plan', plan);
 }
 
 function drawElevation() {
@@ -181,8 +273,9 @@ function drawElevation() {
   const pts = [];
   for (let i = 0; i < el.length; i += step) pts.push(`${((i / (el.length - 1)) * 300).toFixed(1)},${(52 - ((el[i] - min) / span) * 46).toFixed(1)}`);
   box.innerHTML = `<svg viewBox="0 0 300 54" preserveAspectRatio="none">
-    <polygon points="0,54 ${pts.join(' ')} 300,54" fill="var(--accent)" opacity=".25"/>
-    <polyline points="${pts.join(' ')}" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+    <defs><linearGradient id="elg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".45"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+    <polygon points="0,54 ${pts.join(' ')} 300,54" fill="url(#elg)"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="var(--accent)" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
     <text x="3" y="11" font-size="9" fill="var(--muted)">${Math.round(max)} m</text>
     <text x="3" y="51" font-size="9" fill="var(--muted)">${Math.round(min)} m</text></svg>`;
 }
@@ -201,12 +294,12 @@ async function importGpx(e) {
   plan = { waypoints: [route[0], route[route.length - 1]], route, distanceM: polylineLengthM(route), ascentM: asc, elevations, source: file.name };
   savePlan(plan);
   drawPlan();
-  map.fitBounds(L.latLngBounds(route.map((p) => [p.lat, p.lng])), { padding: [40, 140] });
+  fitRoute(route);
   toast(`Načteno ${route.length} bodů z GPX`);
 }
 
 async function sendToDevice() {
-  if (plan.route.length < 2) { toast('Nejdřív naplánuj trasu (✎ Plánovat) nebo načti GPX'); return; }
+  if (plan.route.length < 2) { toast('Nejdřív naplánuj trasu (Plánovat) nebo načti GPX'); return; }
   if (state.conn !== 'connected') { toast('CykloComp není připojen'); return; }
   const m = openModal(`<h2>Odesílám do CykloCompu</h2><p class="muted" id="sendStep">Trasa…</p><div class="progress"><div id="sendBar"></div></div>`);
   const bar = (p, txt) => { $('#sendBar').style.width = `${Math.round(p * 100)}%`; if (txt) $('#sendStep').textContent = txt; };
