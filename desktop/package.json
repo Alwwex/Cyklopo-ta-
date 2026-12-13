@@ -1,0 +1,81 @@
+{
+  "name": "cyklocomp-desktop",
+  "productName": "CykloComp",
+  "version": "1.0.0",
+  "description": "CykloComp – aplikace pro cyklopočítač: USB kabel i Bluetooth, mapa, trasy, historie jízd",
+  "main": "main.js",
+  "author": "CykloComp",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "cz.cyklocomp.desktop",
+    "productName": "CykloComp",
+    "copyright": "CykloComp",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js"
+    ],
+    "extraResources": [
+      {
+        "from": "../webapp",
+        "to": "web",
+        "filter": [
+          "**/*",
+          "!README.md",
+          "!.github{,/**}"
+        ]
+      }
+    ],
+    "afterPack": "scripts/adhoc-sign.js",
+    "mac": {
+      "category": "public.app-category.sports",
+      "icon": "build/icon.png",
+      "identity": null,
+      "hardenedRuntime": false,
+      "artifactName": "CykloComp-${version}-mac-${arch}.${ext}",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSBluetoothAlwaysUsageDescription": "CykloComp se připojuje k cyklopočítači přes Bluetooth.",
+        "NSBluetoothPeripheralUsageDescription": "CykloComp se připojuje k cyklopočítači přes Bluetooth."
+      }
+    },
+    "dmg": {
+      "title": "CykloComp ${version}"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png",
+      "artifactName": "CykloComp-${version}-win.${ext}"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "build/icon.png",
+      "category": "Utility",
+      "artifactName": "CykloComp-${version}-linux.${ext}"
+    },
+    "publish": null
+  },
+  "repository": "github:alwwex/cyklopo-ta-"
+}

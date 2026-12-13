@@ -1,0 +1,49 @@
+# Sestavi Mac aplikaci CykloComp (.dmg pro Apple Silicon i Intel) na macOS runneru.
+# Stazeni: GitHub -> zalozka Actions -> "Mac aplikace" -> posledni beh -> Artifacts.
+name: Mac aplikace
+
+on:
+  push:
+    paths: ['webapp/**', 'desktop/**', '.github/workflows/mac-app.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Instalace
+        working-directory: desktop
+        run: npm ci
+      - name: Sestaveni .dmg (Apple Silicon + Intel)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:mac
+      - name: Kontrola podpisu a obsahu
+        run: |
+          ls -la desktop/dist
+          for app in desktop/dist/mac*/CykloComp.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            test -f "$app/Contents/Resources/web/index.html"
+            /usr/libexec/PlistBuddy -c 'Print :NSBluetoothAlwaysUsageDescription' "$app/Contents/Info.plist"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CykloComp-mac
+          path: desktop/dist/*.dmg
+          retention-days: 30
+          compression-level: 0
