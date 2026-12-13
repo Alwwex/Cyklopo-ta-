@@ -2,13 +2,15 @@
 
 Vlastní „Garmin“ na řídítka: **Waveshare ESP32-C3-Zero**, barevný displej
 ST7789, GPS a Li-Po baterie. Zobrazuje rychlost, trasu s mapou ulic, tep a
-kadenci z BLE senzorů, ukládá jízdy a přes Bluetooth si povídá s aplikací
-v telefonu. Vzhled je inspirovaný „DS / Game Boy“ cyklopočítači – barevný
-budík rychlosti a retro zelené LCD téma.
+kadenci z BLE senzorů, ukládá jízdy a povídá si s aplikací – v telefonu přes
+Bluetooth, na **Macu** i přes **USB kabel**. Vzhled je inspirovaný „DS / Game Boy“
+cyklopočítači – barevný budík rychlosti a retro zelené LCD téma.
 
 ![Displej – všechny obrazovky a témata](docs/img/displej-prehled.png)
 
 ![Webová aplikace](docs/img/app-prehled.png)
+
+![Mac aplikace – připojení kabelem, živá mapa](docs/img/mac-jizda.jpg)
 
 | Plošný spoj CykloPCB v1 | 3D krabička s Garmin úchytem |
 |---|---|
@@ -20,11 +22,13 @@ budík rychlosti a retro zelené LCD téma.
 |---|---|
 | [`firmware/CykloComp/`](firmware/CykloComp/CykloComp.ino) | firmware v2 pro ESP32-C3 (Arduino IDE) |
 | [`firmware/host_preview/`](firmware/host_preview/) | náhled displeje na PC – stejný kód vykreslí obrazovky do PNG (bez hardwaru) |
-| [`webapp/`](webapp/README.md) | **mobilní aplikace** (PWA, Web Bluetooth) – doporučená |
+| [`webapp/`](webapp/README.md) | **aplikace** (PWA): telefon přes Bluetooth, počítač přes Bluetooth i USB kabel |
+| [`desktop/`](desktop/README.md) | **Mac aplikace** (stejná appka ve vlastním okně, USB kabel + Bluetooth), `.dmg` sestavuje GitHub |
 | [`app/`](app/README.md) | původní React Native aplikace (kompatibilní, dál se nevyvíjí) |
 | [`hardware/pcb/`](hardware/pcb/README.md) | plošný spoj ve 2 variantách: osazení u JLCPCB, nebo holá deska na ruční pájení |
 | [`hardware/enclosure/`](hardware/enclosure/README.md) | 3D tištěná krabička (OpenSCAD + STL), Garmin quarter-turn |
 | [`tools/usb_console.py`](tools/usb_console.py) | ladění přes USB bez telefonu |
+| [`docs/ZAPOJENI_BREADBOARD.md`](docs/ZAPOJENI_BREADBOARD.md) | **piny na nepájivém poli** (obrázek + tabulka) |
 | [`docs/NAKUP.md`](docs/NAKUP.md) | **co doobjednat** |
 | [`docs/DOPORUCENI.md`](docs/DOPORUCENI.md) | web vs. nativní appka, lepší displej, lepší nabíjení |
 
@@ -36,9 +40,10 @@ budík rychlosti a retro zelené LCD téma.
    `NimBLE-Arduino` **2.x**. V `CykloComp.ino` vyber `BOARD_PROFILE`
    (`BOARD_BREADBOARD` = současné zapojení, `BOARD_CYKLOPCB_V1` = nový plošný spoj)
    a nahraj. Bez GPS signálu to vyzkoušíš příkazem `SIM:1` (USB nebo appka).
-2. **Aplikace** – otevři `webapp/` v Chrome na Androidu (návod na nasazení v
-   [webapp/README.md](webapp/README.md)) → *Připojit CykloComp*. Bez hardwaru:
-   *Vyzkoušet demo*.
+2. **Aplikace** – **Mac:** stáhni `CykloComp.dmg` ([návod](desktop/README.md)), zapoj
+   CykloComp kabelem do Macu → *USB kabel*. **Android:** `webapp/` v Chrome
+   ([nasazení](webapp/README.md)) → *Bluetooth*. Bez hardwaru: *Demo*.
+   Zapojení na nepájivém poli: [docs/ZAPOJENI_BREADBOARD.md](docs/ZAPOJENI_BREADBOARD.md).
 3. **PCB** – buď JLC osadí malé součástky (`hardware/pcb/build/` – gerber zip
    + BOM + CPL), nebo objednáš **jen holou desku a všechno připájíš sám**
    (`hardware/pcb/build_rucni/`, velké součástky + tvůj modul TP4056)
@@ -116,7 +121,8 @@ Stará React Native appka funguje dál – nová pole ignoruje.
 Firmware zvládá **stejný textový protokol i po USB** (nativní USB-CDC).
 
 1. Arduino IDE: **Tools → USB CDC On Boot → Enabled**.
-2. Serial Monitor (115200) nebo `python3 tools/usb_console.py [PORT]` (`pip install pyserial`).
+2. Mac aplikace CykloComp (záložka **Konzole**), Serial Monitor (115200)
+   nebo `python3 tools/usb_console.py [PORT]` (`pip install pyserial`).
 3. Piš příkazy (`SIM:1`, `RIDE:START`, `THEME:1`, `SYNC:LIST`…) a sleduj
    telemetrii (1×/s), `STATUS:` (1×/5 s) a odpovědi `BULK:`.
    `usb_console.py` umí `testroute` – pošle ukázkovou trasu.
@@ -140,5 +146,8 @@ Firmware zvládá **stejný textový protokol i po USB** (nativní USB-CDC).
   firmware kreslí vektorové ulice/trasu/stopu. Upgrade cesta: ESP32-S3 + PSRAM + SD.
 - Overpass / BRouter / OSRM / dlaždice OSM jsou veřejné služby – appka je
   nezatěžuje zbytečně (debounce, cache), ale výpadek na jejich straně se může stát.
-- Web Bluetooth: Android Chrome ano, iPhone jen přes prohlížeč Bluefy.
+- Web Bluetooth: Android Chrome ano, iPhone jen přes prohlížeč Bluefy. USB kabel
+  (Web Serial): Mac aplikace, Chrome / Edge na počítači; Safari a Firefox ne.
+- Mac aplikace není podepsaná placeným Apple certifikátem → při prvním spuštění
+  ji jednou povolíš v *Soukromí a zabezpečení* ([návod](desktop/README.md)).
 - Rozměry Garmin úchytu nejsou oficiálně zveřejněné → nejdřív testovací výtisk.

@@ -1,10 +1,11 @@
 # CykloComp – webová aplikace (PWA)
 
-Mobilní aplikace pro CykloComp, která běží **v prohlížeči** a připojuje se
-k cyklopočítači přes **Web Bluetooth**. Nic se nekompiluje, nepotřebuješ
-Android Studio, JDK ani Google Maps API klíč. Na telefonu ji „nainstaluješ“
-přes *Přidat na plochu* a pak se chová jako normální appka (ikona, celá
-obrazovka, funguje i offline).
+Aplikace pro CykloComp, která běží **v prohlížeči** a k cyklopočítači se připojí
+přes **Bluetooth** (Web Bluetooth) nebo **USB kabelem** (Web Serial). Nic se
+nekompiluje, nepotřebuješ Android Studio, JDK ani Google Maps API klíč. Na telefonu
+ji „nainstaluješ“ přes *Přidat na plochu* a pak se chová jako normální appka
+(ikona, celá obrazovka, funguje i offline). Na počítači má široké rozložení
+s postranním panelem. Pro Mac je z ní hotová aplikace – [`desktop/`](../desktop/README.md).
 
 ![Aplikace](../docs/img/app-prehled.png)
 
@@ -12,25 +13,28 @@ obrazovka, funguje i offline).
 
 | Záložka | Funkce |
 |---|---|
-| **Jízda** | budík rychlosti jako na displeji, 9 dlaždic (vzdálenost, průměr, max, stoupání, výška, sklon, tep, kadence, baterie), start / pauza / stop, „nezhasínat displej“, přepínání obrazovek CykloCompu |
-| **Mapa** | živá poloha a projetá stopa, plánování trasy klepáním (BRouter – trekking/gravel, silnice, bezpečně, nejkratší), výškový profil, přetahování bodů, **import GPX** (z Mapy.cz, Komootu, Stravy…), odeslání trasy + okolních ulic do CykloCompu |
+| **Jízda** | budík rychlosti jako na displeji, 9 dlaždic (vzdálenost, průměr, max, stoupání, výška, sklon, tep, kadence, baterie), start / pauza / stop, „nezhasínat displej“, přepínání obrazovek CykloCompu; na počítači vedle **živá mapa** |
+| **Mapa** | živá poloha a projetá stopa, plánování trasy klepáním (BRouter – trekking/gravel, silnice, bezpečně, nejkratší), **hledání míst**, výškový profil, přetahování bodů, **import GPX** (z Mapy.cz, Komootu, Stravy…), odeslání trasy + okolních ulic do CykloCompu |
 | **Historie** | jízdy se po připojení **samy stáhnou z CykloCompu** (firmware v2 si je ukládá do flash), detail s mapou, **export GPX** (nahraješ na Stravu) |
 | **Profil** | body, levely, streak, týdenní cíl, 15 odznaků |
 | **Nastavení** | téma displeje (Noc / Retro / Den), jas, autopauza, BLE senzory, automatické vypnutí, rozsah budíku, dlaždice 2×2, odometr, simulace GPS, vypnutí; záloha/obnova dat |
+| **Zapojení** | piny pro nepájivé pole s obrázkem (najetí myší na řádek zvýrazní drátek), konektory CykloPCB |
+| **Konzole** | výpis z CykloCompu po USB a psaní příkazů – jako Serial Monitor |
 
 Bez hardwaru jde všechno vyzkoušet tlačítkem **Vyzkoušet demo** (nebo
 otevři adresu s `?demo`).
 
 ## Kde to poběží
 
-| Telefon / prohlížeč | Bluetooth |
-|---|---|
-| Android + **Chrome** / Edge / Samsung Internet | ✅ funguje |
-| iPhone + Safari / Chrome | ❌ Apple Web Bluetooth nepodporuje → použij prohlížeč **Bluefy** (App Store, zdarma) |
-| PC / Mac + Chrome / Edge | ✅ funguje (hodí se na testování) |
-| Firefox | ❌ |
+| Zařízení / prohlížeč | Bluetooth | USB kabel |
+|---|---|---|
+| Android + **Chrome** / Edge / Samsung Internet | ✅ | – |
+| iPhone + Safari / Chrome | ❌ (Apple Web Bluetooth nepodporuje) → prohlížeč **Bluefy** (App Store, zdarma) | – |
+| **Mac aplikace CykloComp** ([`desktop/`](../desktop/README.md)) | ✅ | ✅ |
+| PC / Mac + Chrome / Edge | ✅ | ✅ |
+| Safari na Macu, Firefox | ❌ | ❌ |
 
-Web Bluetooth vyžaduje **HTTPS** (nebo `localhost`).
+Web Bluetooth i Web Serial vyžadují **HTTPS** (nebo `localhost`).
 
 ## Jak ji dostat na telefon
 
@@ -60,9 +64,13 @@ python3 -m http.server 8000
   ve `vendor/` (Leaflet, 7-segmentový font DSEG7), takže appka funguje offline.
 - `js/ble.js` – Web Bluetooth: fronta GATT operací, automatické znovupřipojení,
   když přijde useknutá notifikace (malé MTU), dočte celou hodnotu `readValue()`.
+- `js/serial.js` – USB kabel (Web Serial): stejný textový protokol po řádcích
+  (telemetrie, `STATUS:`, `BULK:`), znovupřipojení po vytažení kabelu, připojení
+  hned po zapojení už povoleného portu.
+- `js/protocol.js` – společné části protokolu (posílání bodů trasy, SYNC).
 - `js/demo.js` – simulovaný CykloComp se stejným protokolem.
 - `js/device.js` – stav, synchronizace jízd (`SYNC:LIST/SUM/TRK/DEL`), body.
-- Data zůstávají **jen v telefonu** (IndexedDB + localStorage); zálohu uděláš
+- Data zůstávají **jen v tomto zařízení** (IndexedDB + localStorage); zálohu uděláš
   v Nastavení → Záloha dat.
 - Mapy: OpenStreetMap / CyclOSM / OpenTopoMap, trasy BRouter (fallback OSRM),
   ulice Overpass API – veřejné služby, appka je nezatěžuje zbytečně.

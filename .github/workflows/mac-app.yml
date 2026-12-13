@@ -41,9 +41,27 @@ jobs:
             test -f "$app/Contents/Resources/web/index.html"
             /usr/libexec/PlistBuddy -c 'Print :NSBluetoothAlwaysUsageDescription' "$app/Contents/Info.plist"
           done
+      - name: Test spusteni na Macu (Apple Silicon, demo)
+        run: |
+          APP="desktop/dist/mac-arm64/CykloComp.app/Contents/MacOS/CykloComp"
+          CC_SMOKE_SHOT="$PWD/cyklocomp-mac.png" "$APP" > smoke.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do [ -f cyklocomp-mac.png ] && break; sleep 1; done
+          sleep 2; kill $PID 2>/dev/null || true
+          grep SMOKE smoke.log
+          test -f cyklocomp-mac.png
+          grep -q 'errors=\[\]' smoke.log
       - uses: actions/upload-artifact@v7
         with:
           name: CykloComp-mac
           path: desktop/dist/*.dmg
           retention-days: 30
           compression-level: 0
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: CykloComp-mac-test
+          path: |
+            cyklocomp-mac.png
+            smoke.log
+          retention-days: 30

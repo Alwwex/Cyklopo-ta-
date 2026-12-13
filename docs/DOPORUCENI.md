@@ -23,6 +23,11 @@ na pozadí nebo Android Auto. Pro to je v repu nechaná React Native appka (`app
 je kompatibilní s novým firmwarem (nová pole telemetrie ignoruje, nové dlaždice
 jsou doplněné), ale dál ji nerozvíjím; nové funkce jsou ve webové appce.
 
+**Na Macu / PC:** z webové appky je hotová **Mac aplikace** ([`desktop/`](../desktop/README.md)).
+Připojí se k CykloCompu **USB kabelem** i Bluetooth a má široké rozložení s živou mapou,
+plánováním tras, konzolí a obrázkem zapojení. Stejně tak funguje webová appka
+v Chrome nebo Edge na počítači.
+
 ## 2. Lepší obrazovka
 
 Současný 2,0" ST7789 (240×320, IPS) je ostrý a barevný, ale na **přímém slunci**
