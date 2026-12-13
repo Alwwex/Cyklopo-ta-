@@ -2,7 +2,7 @@
 // Firmware posila po USB presne to same co po Bluetooth - telemetrii (JSON 1x/s),
 // "STATUS:{...}" a odpovedi "BULK:{...}" - a prijima stejne textove prikazy.
 // Funguje v Chrome / Edge na Macu, Windows a Linuxu a v Mac aplikaci CykloComp.
-import { bus, sleep, withTimeout } from './util.js';
+import { bus, sleep, withTimeout, toast } from './util.js';
 import { sendPoints, syncTag, parseJson } from './protocol.js';
 
 export const ESPRESSIF_VID = 0x303a;   // nativni USB ESP32-C3 (USB Serial/JTAG)
@@ -38,10 +38,11 @@ export class SerialDevice {
     await this.connect();
   }
 
-  // uz jednou povoleny port (Mac aplikace / Chrome si ho pamatuje) - bez dialogu
+  // uz jednou povoleny port (Mac aplikace / Chrome si ho pamatuje) - bez dialogu.
+  // Jen ESP32 (0x303A): Mac aplikace vidi vsechny porty (i cu.Bluetooth-Incoming-Port).
   async tryRemembered(port = null) {
     const ports = port ? [port] : await navigator.serial.getPorts();
-    const p = ports.find(isEsp) || (port ? null : ports[0]);
+    const p = ports.find(isEsp);
     if (!p) return false;
     this.port = p;
     try { await this.connect(); return true; } catch { return false; }
@@ -61,9 +62,16 @@ export class SerialDevice {
     }
     this.writer = this.port.writable.getWriter();
     this.connected = true;
+    this.gotData = false;
     navigator.serial.addEventListener('disconnect', this._onUnplug);
     this.readDone = this._readLoop();
     bus.emit('connection', 'connected');
+    clearTimeout(this.dataTimer);
+    this.dataTimer = setTimeout(() => {
+      if (this.connected && !this.gotData) {
+        toast('Z USB nic nechodí – je v CykloCompu firmware v2 s „USB CDC On Boot: Enabled“?', 6000);
+      }
+    }, 5000);
   }
 
   async _readLoop() {
@@ -116,6 +124,7 @@ export class SerialDevice {
       const j = parseJson(line);
       if (j && 'spd' in j) { bus.emit('telemetry', j); kind = 'tel'; }
     }
+    if (kind !== 'log') this.gotData = true;
     bus.emit('devlog', { dir: 'in', kind, text: line });
   }
 
@@ -154,6 +163,7 @@ export class SerialDevice {
 
   async _release() {
     this.connected = false;
+    clearTimeout(this.dataTimer);
     navigator.serial.removeEventListener('disconnect', this._onUnplug);
     try { await this.reader?.cancel(); } catch { /* odpojeno */ }
     try { await this.readDone; } catch { /* nic */ }
