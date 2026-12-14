@@ -9,6 +9,41 @@ Stejný obrázek je i v aplikaci CykloComp v záložce **Zapojení**. Když naje
 
 ![Zapojení na nepájivém poli](img/zapojeni-breadboard.png)
 
+## Plánek díra po díře (deska 30 řad × a–j)
+
+Pro běžnou desku se 30 řadami, písmeny a–j a dvěma lištami +/− nahoře i dole.
+Desku polož jako na obrázku: **řada 1 vlevo, písmeno j nahoře**.
+
+![Plánek na nepájivém poli 30 řad a–j](img/breadboard-30.png)
+
+| Co | Kam |
+|---|---|
+| **ESP32-C3-Zero** (kolíky dolů) | přes středovou drážku: **5V → c1 … GP5 → c9**, **GP21 → h1 … GP6 → h9**, USB-C míří ven z desky (vlevo) |
+| dioda **1N5819** | proužek (katoda) → **b1**, druhý konec → **+ lišta dole** |
+| propojka GND | **a2** → − lišta dole |
+| propojka zemí | − lišta dole → − lišta nahoře (řada 29) |
+| tlačítko **MODE** (GP8) | nožičky e13 · f13 · e15 · f15, propojka **j7 → j13**, **a15** → − lišta |
+| tlačítko **START** (GP9) | nožičky e18 · f18 · e20 · f20, propojka **j6 → j18**, **a20** → − lišta |
+| tlačítko **PAUZA** (GP10) | nožičky e23 · f23 · e25 · f25, propojka **j5 → j23**, **a25** → − lišta |
+| displej GND / VCC | − lišta dole / **b3** (3V3) |
+| displej SCL / SDA | **a8** (GP4) / **i9** (GP6) |
+| displej RES / DC / CS | **a5** (GP1) / **a6** (GP2) / **a7** (GP3) |
+| GPS VCC / GND | **a3** (3V3) / − lišta nahoře |
+| GPS TX / RX | **j2** (GP20) / **j1** (GP21) |
+| TP4056 OUT+ / OUT− | **+ lišta dole** / − lišta dole |
+| TP4056 B+ / B− | baterie + / − (připájet) |
+
+- **Spodní + lišta je baterie (OUT+, 3–4,2 V)**, ne 3V3. Displej a GPS patří jen do a3 / b3.
+- Tlačítko přes drážku: signál a GND jsou na protilehlých rozích tlačítka, takže nezáleží na tom,
+  jak je otočené (jen musí nožičkami sedět přes drážku).
+- **Kontrola modulu:** popisky pinů jsou na spodku ESP. Před zasunutím ověř, že **5V jde do c1**
+  a **GP21 do h1**. Kdyby to při USB-C ven z desky vycházelo naopak, má tvoje deska písmena
+  obráceně – pak v celém plánku prohoď a↔j, b↔i, c↔h, d↔g, e↔f a horní ↔ spodní lišty.
+- Volitelně % baterie: propojka **b4 → b12**, 100 kΩ z + lišty do **a12**, 100 kΩ z **c12** do − lišty,
+  100 nF z **d12** do − lišty a ve firmwaru `BAT_ADC_PIN 0`.
+
+Plánek se generuje skriptem [`tools/breadboard_plan.py`](../tools/breadboard_plan.py) (SVG).
+
 ## Piny ESP32-C3-Zero v kostce
 
 Modul je otočený **USB-C nahoru**, popisky pinů jsou na spodní straně modulu.
