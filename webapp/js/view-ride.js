@@ -68,7 +68,7 @@ export function initRide(el) {
       </svg>
     </div>
     <h2>Připoj svůj CykloComp</h2>
-    <p>Rychlost, mapa, trasy a historie jízd – přes USB kabel nebo Bluetooth.</p>
+    <p>Rychlost, mapa, trasy a historie jízd – ${window.cykloNative ? 'přes Bluetooth' : 'přes USB kabel nebo Bluetooth'}.</p>
     ${connectOptions()}
   </section>
 
@@ -274,7 +274,10 @@ function renderActions(rec, paused) {
 async function toggleWake() {
   const b = $('#btnWake', root);
   try {
-    if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+    const native = window.cykloNative?.keepAwake;          // aplikace pro telefon
+    if (native) {
+      if (wakeLock) { await native.off(); wakeLock = null; } else { await native.on(); wakeLock = native; }
+    } else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
     else if ('wakeLock' in navigator) {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = null; b.classList.remove('on'); });

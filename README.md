@@ -24,7 +24,8 @@ cyklopočítači – barevný budík rychlosti a retro zelené LCD téma.
 | [`firmware/host_preview/`](firmware/host_preview/) | náhled displeje na PC – stejný kód vykreslí obrazovky do PNG (bez hardwaru) |
 | [`webapp/`](webapp/README.md) | **aplikace** (PWA): telefon přes Bluetooth, počítač přes Bluetooth i USB kabel |
 | [`desktop/`](desktop/README.md) | **Mac aplikace** (stejná appka ve vlastním okně, USB kabel + Bluetooth), `.dmg` sestavuje GitHub |
-| [`app/`](app/README.md) | původní React Native aplikace (kompatibilní, dál se nevyvíjí) |
+| [`mobile/`](mobile/README.md) | **npm aplikace**: `npm start` na počítači (localhost, USB kabel) + **telefon** Android / iPhone přes Bluetooth (Capacitor), APK sestavuje GitHub |
+| [`app/`](app/README.md) | původní React Native aplikace (nahrazená složkou `mobile/`, dál se nevyvíjí) |
 | [`hardware/pcb/`](hardware/pcb/README.md) | plošný spoj ve 2 variantách: osazení u JLCPCB, nebo holá deska na ruční pájení |
 | [`hardware/enclosure/`](hardware/enclosure/README.md) | 3D tištěná krabička (OpenSCAD + STL), Garmin quarter-turn |
 | [`tools/usb_console.py`](tools/usb_console.py) | ladění přes USB bez telefonu |
@@ -41,8 +42,10 @@ cyklopočítači – barevný budík rychlosti a retro zelené LCD téma.
    (`BOARD_BREADBOARD` = současné zapojení, `BOARD_CYKLOPCB_V1` = nový plošný spoj)
    a nahraj. Bez GPS signálu to vyzkoušíš příkazem `SIM:1` (USB nebo appka).
 2. **Aplikace** – **Mac:** stáhni `CykloComp.dmg` ([návod](desktop/README.md)), zapoj
-   CykloComp kabelem do Macu → *USB kabel*. **Android:** `webapp/` v Chrome
-   ([nasazení](webapp/README.md)) → *Bluetooth*. Bez hardwaru: *Demo*.
+   CykloComp kabelem do Macu → *USB kabel*. **Jakýkoli počítač:** `cd mobile && npm install
+   && npm start` → Chrome na localhostu → *USB kabel* ([návod](mobile/README.md)).
+   **Telefon:** Android APK nebo iPhone přes Xcode ([návod](mobile/README.md)) → *Bluetooth*.
+   Bez hardwaru: *Demo*.
    Zapojení na nepájivém poli: [docs/ZAPOJENI_BREADBOARD.md](docs/ZAPOJENI_BREADBOARD.md).
 3. **PCB** – buď JLC osadí malé součástky (`hardware/pcb/build/` – gerber zip
    + BOM + CPL), nebo objednáš **jen holou desku a všechno připájíš sám**

@@ -30,6 +30,8 @@ otevři adresu s `?demo`).
 |---|---|---|
 | Android + **Chrome** / Edge / Samsung Internet | ✅ | – |
 | iPhone + Safari / Chrome | ❌ (Apple Web Bluetooth nepodporuje) → prohlížeč **Bluefy** (App Store, zdarma) | – |
+| **Aplikace pro telefon** Android / iPhone ([`mobile/`](../mobile/README.md)) | ✅ (nativní) | – |
+| PC / Mac: `npm start` v [`mobile/`](../mobile/README.md) (localhost) | ✅ | ✅ |
 | **Mac aplikace CykloComp** ([`desktop/`](../desktop/README.md)) | ✅ | ✅ |
 | PC / Mac + Chrome / Edge | ✅ | ✅ |
 | Safari na Macu, Firefox | ❌ | ❌ |

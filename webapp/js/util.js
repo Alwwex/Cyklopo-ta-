@@ -93,6 +93,11 @@ export function lerpColor(a, b, t) {
 }
 
 export function download(filename, text, mime = 'application/octet-stream') {
+  // aplikace pro telefon: ulozit + nabidnout Sdilet (WebView neumi stahovat)
+  if (window.cykloNative?.saveFile) {
+    window.cykloNative.saveFile(filename, text, mime).catch((e) => toast(`Uložení selhalo: ${e.message || e}`, 4000));
+    return;
+  }
   const blob = new Blob([text], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

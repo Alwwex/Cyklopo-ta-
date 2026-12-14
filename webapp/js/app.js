@@ -140,7 +140,9 @@ showTab(location.hash.slice(1) || 'ride');
 if (new URLSearchParams(location.search).has('demo')) connect('demo');
 else tryAutoConnect();
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !desktop?.desktop) {
+// offline cache jen pro web: ne v Mac aplikaci, v aplikaci pro telefon ani pri vyvoji (npm start)
+const devServer = !!import.meta.env?.DEV;
+if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !desktop?.desktop && !window.cykloNative && !devServer) {
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
 }
 

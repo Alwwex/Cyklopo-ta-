@@ -29,7 +29,7 @@ export class SerialDevice {
   }
 
   static supported() {
-    return typeof navigator !== 'undefined' && 'serial' in navigator;
+    return typeof navigator !== 'undefined' && !!navigator.serial;
   }
 
   get name() { return 'CykloComp · USB'; }

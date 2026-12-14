@@ -1,0 +1,146 @@
+# Sestavi telefonni appku CykloComp (mobile/) a vyzkousi ji:
+#  - Android: CykloComp.apk + test v Android emulatoru (demo jizda, zalozky, Bluetooth most)
+#  - iPhone:  sestaveni pro simulator + spusteni a snimek obrazovky
+# Stazeni APK: GitHub -> zalozka Actions -> "Aplikace pro telefon" -> posledni beh -> Artifacts.
+name: Aplikace pro telefon
+
+on:
+  push:
+    paths: ['webapp/**', 'mobile/**', '.github/workflows/mobile-app.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: mobile/android/**/*.gradle*
+      - name: Instalace
+        working-directory: mobile
+        run: npm ci
+      - name: Sestaveni appky + Android projektu
+        working-directory: mobile
+        run: |
+          npm run build
+          npx cap sync android
+      - name: Sestaveni APK
+        working-directory: mobile/android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Kontrola APK
+        working-directory: mobile
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk CykloComp.apk
+          ls -la CykloComp.apk
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2
+          "$AAPT2" dump badging CykloComp.apk | grep -E "^(package|application-label|sdkVersion|targetSdkVersion|uses-permission)" | tee badging.txt
+          grep -q "package: name='cz.cyklocomp.app'" badging.txt
+          grep -q "android.permission.BLUETOOTH_SCAN" badging.txt
+          grep -q "android.permission.BLUETOOTH_CONNECT" badging.txt
+          unzip -l CykloComp.apk | grep -E "assets/public/(index.html|js/native.js)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CykloComp-android
+          path: mobile/CykloComp.apk
+          retention-days: 30
+
+  android-test:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v7
+        with:
+          name: CykloComp-android
+          path: apk
+      - name: Zapnuti KVM pro emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test v Android emulatoru
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash mobile/scripts/ci-android-test.sh apk/CykloComp.apk
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: CykloComp-android-test
+          path: |
+            cyklocomp-android*.png
+            android-test.log
+            logcat.txt
+          retention-days: 30
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Instalace
+        working-directory: mobile
+        run: npm ci
+      - name: Sestaveni appky + iOS projektu
+        working-directory: mobile
+        run: |
+          npm run build
+          npx cap sync ios
+      - name: Sestaveni pro iPhone simulator
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -version
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build | tail -n 40
+          test -d build/dd/Build/Products/Debug-iphonesimulator/App.app
+          /usr/libexec/PlistBuddy -c 'Print :NSBluetoothAlwaysUsageDescription' build/dd/Build/Products/Debug-iphonesimulator/App.app/Info.plist
+          test -f build/dd/Build/Products/Debug-iphonesimulator/App.app/public/js/native.js
+      - name: Spusteni v simulatoru iPhonu
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')))")
+          echo "simulator $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" mobile/ios/App/build/dd/Build/Products/Debug-iphonesimulator/App.app
+          xcrun simctl launch "$UDID" cz.cyklocomp.app
+          sleep 20
+          xcrun simctl io "$UDID" screenshot cyklocomp-iphone.png
+          xcrun simctl spawn "$UDID" launchctl list | grep cz.cyklocomp.app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: CykloComp-iphone-test
+          path: cyklocomp-iphone.png
+          retention-days: 30

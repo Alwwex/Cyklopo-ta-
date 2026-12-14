@@ -1,0 +1,27 @@
+{
+  "appId": "cz.cyklocomp.app",
+  "appName": "CykloComp",
+  "webDir": "dist",
+  "backgroundColor": "#04080f",
+  "appendUserAgent": "CykloComp/1.0 (+https://github.com/alwwex/cyklopo-ta-)",
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "contentInset": "never"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK",
+      "initialViewportFitValueHint": "cover"
+    },
+    "BluetoothLe": {
+      "displayStrings": {
+        "scanning": "Hledám CykloComp…",
+        "cancel": "Zrušit",
+        "availableDevices": "Nalezená zařízení",
+        "noDeviceFound": "CykloComp nenalezen – je zapnutý a poblíž?"
+      }
+    }
+  }
+}
