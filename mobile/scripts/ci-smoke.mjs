@@ -68,6 +68,8 @@ const env = await run(() => ({
   options: [...document.querySelectorAll('#rideOffline [data-conn]')].map((e) => e.dataset.conn),
   hero: document.querySelector('#rideOffline')?.innerText.replace(/\s+/g, ' ').slice(0, 120),
   sw: !!navigator.serviceWorker?.controller,
+  webview: (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1],
+  safeTop: (() => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;height:env(safe-area-inset-top,0px)'; document.body.appendChild(d); const h = d.getBoundingClientRect().height; d.remove(); return h; })(),
 }));
 console.log('prostredi:', JSON.stringify(env));
 

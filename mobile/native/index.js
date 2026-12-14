@@ -39,11 +39,25 @@ if (Capacitor.isNativePlatform()) {
   const root = document.documentElement;
   root.classList.add('native-app', `os-${platform}`);
 
-  // barva textu ve stavove liste podle motivu appky (den = svetly)
+  // Kresli appka i pod stavovou listou? iPhone vzdy; Android s WebView >= 140 ano
+  // (env(safe-area-inset-top) > 0). Starsi WebView Capacitor odsadi a pod listou je
+  // tmave pozadi okna (styles.xml) -> tam musi zustat svetle ikony.
+  const underBars = () => {
+    if (platform !== 'android') return true;
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top,0px);visibility:hidden;pointer-events:none';
+    root.appendChild(probe);
+    const h = probe.getBoundingClientRect().height;
+    probe.remove();
+    return h > 0;
+  };
+
+  // barva ikon ve stavove liste podle motivu appky (den = svetly -> tmave ikony)
   const syncBars = () => {
-    const light = root.dataset.theme === 'den';
+    const light = root.dataset.theme === 'den' && underBars();
     SystemBars.setStyle({ style: light ? SystemBarsStyle.Light : SystemBarsStyle.Dark }).catch(() => {});
   };
   new MutationObserver(syncBars).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
   syncBars();
+  addEventListener('load', syncBars, { once: true });
 }

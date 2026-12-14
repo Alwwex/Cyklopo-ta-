@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- pozadi okna = barva appky (vidi se pod stavovou listou na starsich WebView) -->
+    <color name="cc_window">#04080F</color>
+</resources>
