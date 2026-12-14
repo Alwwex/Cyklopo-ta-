@@ -1,7 +1,7 @@
 {
   "name": "cyklocomp-desktop",
   "productName": "CykloComp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "CykloComp – aplikace pro cyklopočítač: USB kabel i Bluetooth, mapa, trasy, historie jízd",
   "main": "main.js",
   "author": "CykloComp",

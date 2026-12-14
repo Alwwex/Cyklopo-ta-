@@ -58,7 +58,7 @@ Potřebuješ [Node.js](https://nodejs.org) 20 nebo novější:
 cd desktop
 npm install
 npm start            # spustí aplikaci rovnou ze zdrojáků (rychlé zkoušení)
-npm run dist:mac     # → dist/CykloComp-1.0.0-mac-arm64.dmg a …-x64.dmg
+npm run dist:mac     # → dist/CykloComp-1.0.1-mac-arm64.dmg a …-x64.dmg
 ```
 
 ### 3. Bez instalace – v Chrome
@@ -74,8 +74,10 @@ objeví v Docku jako samostatná aplikace.
 |---|---|
 | Aplikace nenajde CykloComp | Kabel musí být **datový** – čistě nabíjecí kabely nemají datové vodiče. Zapoj ho do USB-C na **ESP32-C3-Zero**, ne do nabíjecího modulu. |
 | „Port je obsazený“ | Zavři **Serial Monitor** v Arduino IDE (nebo `screen`, `usb_console.py`). Port může mít otevřený jen jeden program. |
+| Arduino IDE nemůže nahrát firmware (*port busy / could not open port*) | Port drží aplikace. **Před nahráním firmwaru dej v aplikaci Odpojit** (nebo ji zavři); po nahrání se znovu připojíš tlačítkem USB nebo jen vytažením a zastrčením kabelu. |
 | Připojí se, ale nic nechodí | Ve firmwaru musí být **USB CDC On Boot: Enabled** (Arduino IDE → Tools). Zkontroluj v záložce **Konzole**. |
-| Po nahrání firmwaru se odpojí | To je normální (ESP se restartuje) – aplikace se za pár sekund připojí znovu sama. |
+| Po restartu CykloCompu se odpojí | To je normální (ESP se restartuje) – aplikace se za pár sekund připojí znovu sama. Když jsi předtím dal Odpojit, stačí vytáhnout a zastrčit kabel nebo kliknout na USB. |
+| „Část trasy se po USB ztratila“ | Aplikace trasu poslala dvakrát a pokaždé jí něco chybělo. Zkus to znovu, případně jiný kabel nebo port. Potvrzování přijaté trasy umí firmware **2.0.1** a novější – nahraj si ho. |
 | Hub / redukce | Zkus zapojit přímo do Macu. |
 
 ## Jak to funguje uvnitř

@@ -36,7 +36,7 @@
 #include <esp_sleep.h>
 #include <math.h>
 
-#define FW_VERSION "2.0.0"
+#define FW_VERSION "2.0.1"
 
 // ============================================================================
 // DESKA - vyber zapojeni
@@ -2040,6 +2040,13 @@ void setBulk(const char* json) {
   Serial.println(json);
 }
 
+// potvrzeni konce trasy / ulic s poctem prijatych bodu - appka pozna, ze se nic neztratilo
+void ackPoints(const char* req, int n) {
+  char json[48];
+  snprintf(json, sizeof(json), "{\"req\":\"%s\",\"n\":%d}", req, n);
+  setBulk(json);
+}
+
 void finalizeRoute() {
   double cum = 0;
   if (routePointCount > 0) routePoints[0].cumDistM = 0;
@@ -2192,11 +2199,11 @@ void handleCommand(const char* cmd) {
   else if (!strncmp(cmd, "SYNC:", 5)) { handleSync(cmd + 5); }
   else if (!strcmp(cmd, "RT:BEGIN")) { receivingRoute = true; routePointCount = 0; routeValid = false; }
   else if (!strncmp(cmd, "RT:P:", 5)) { routePointCount = parsePointsChunk(cmd + 5, nullptr, routePoints, routePointCount, MAX_ROUTE_POINTS); }
-  else if (!strcmp(cmd, "RT:END")) { receivingRoute = false; finalizeRoute(); }
+  else if (!strcmp(cmd, "RT:END")) { receivingRoute = false; finalizeRoute(); ackPoints("RT:END", routePointCount); }
   else if (!strcmp(cmd, "RT:CLEAR")) { routePointCount = 0; routeValid = false; mapStaticDrawn = false; }
   else if (!strcmp(cmd, "MP:BEGIN")) { receivingStreets = true; streetPointCount = 0; }
   else if (!strncmp(cmd, "MP:P:", 5)) { streetPointCount = parsePointsChunk(cmd + 5, streetPoints, nullptr, streetPointCount, MAX_STREET_POINTS); }
-  else if (!strcmp(cmd, "MP:END")) { receivingStreets = false; mapStaticDrawn = false; }
+  else if (!strcmp(cmd, "MP:END")) { receivingStreets = false; mapStaticDrawn = false; ackPoints("MP:END", streetPointCount); }
 }
 
 void processQueuedCommands() {
@@ -2480,6 +2487,8 @@ void setup() {
   gpsPower(true);
 
   loadPreferences();
+  // USB prijem: vychozi buffer 256 B by pri kresleni mapy nestacil (trasa z appky by se ztracela)
+  Serial.setRxBufferSize(4096);
   Serial.begin(USB_SERIAL_BAUD); // nativni USB-CDC - neceka se na terminal
 
   SPI.begin(TFT_SCLK, -1, TFT_MOSI, TFT_CS);

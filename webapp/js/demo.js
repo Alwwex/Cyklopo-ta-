@@ -53,20 +53,26 @@ export class DemoDevice {
   async pick() { await this.connect(); }
   async tryRemembered() { return false; }
 
+  _emitConn(status) { bus.emit('dev-connection', { status, dev: this }); }
+
   async connect() {
-    bus.emit('connection', 'connecting');
+    this.wantConnected = true;
+    this._emitConn('connecting');
     await sleep(500);
+    if (!this.wantConnected) { this._emitConn('disconnected'); throw new DOMException('Připojování zrušeno', 'AbortError'); }
     this.connected = true;
-    bus.emit('connection', 'connected');
+    this._emitConn('connected');
+    clearInterval(this.timer);
     this.timer = setInterval(() => this._tick(), 1000);
     this._tick();
     this._status();
   }
 
   async disconnect() {
+    this.wantConnected = false;
     clearInterval(this.timer);
     this.connected = false;
-    bus.emit('connection', 'disconnected');
+    this._emitConn('disconnected');
   }
 
   _tick() {

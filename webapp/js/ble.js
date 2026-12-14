@@ -1,7 +1,7 @@
 // Web Bluetooth spojeni s CykloComp (Chrome / Edge na Androidu a na PC).
 // Protokol je stejny jako pro React Native appku - viz README v koreni repa.
 import { bus, sleep, withTimeout } from './util.js';
-import { sendPoints, syncTag } from './protocol.js';
+import { sendPoints, syncTag, abortError } from './protocol.js';
 
 export const SERVICE_UUID = 'a5c40001-2f0b-4f6e-9d3a-8c1e2b7d9f10';
 const TELEMETRY_UUID = 'a5c40002-2f0b-4f6e-9d3a-8c1e2b7d9f10';
@@ -30,6 +30,7 @@ export class BleDevice {
     this.q = new GattQueue();
     this.connected = false;
     this.wantConnected = false;
+    this.reconnecting = false;
     this.reading = { tel: false, sta: false };
     this._onTel = (e) => this._handle('tel', e.target.value);
     this._onSta = (e) => this._handle('sta', e.target.value);
@@ -42,12 +43,25 @@ export class BleDevice {
 
   get name() { return `${this.device?.name || 'CykloComp'} · Bluetooth`; }
 
+  // stav spojeni hlasime spravci (device.js) - ten ho preda appce, jen pokud jsme aktualni zarizeni
+  _emitConn(status) { bus.emit('dev-connection', { status, dev: this }); }
+
   // vyber zarizeni v systemovem dialogu (musi byt vyvolano klepnutim)
   async pick() {
-    const dev = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [SERVICE_UUID] }, { name: 'CykloComp' }],
-      optionalServices: [SERVICE_UUID],
-    });
+    this.wantConnected = true;
+    this._emitConn('connecting');
+    let dev;
+    this.picking = true;
+    globalThis.cyklo?.deviceRequest?.('ble');          // Mac aplikace: nove hledani
+    try {
+      dev = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [SERVICE_UUID] }, { name: 'CykloComp' }],
+        optionalServices: [SERVICE_UUID],
+      });
+    } finally {
+      this.picking = false;
+    }
+    if (!this.wantConnected) throw abortError();
     this._setDevice(dev);
     await this.connect();
   }
@@ -72,9 +86,10 @@ export class BleDevice {
 
   async connect() {
     this.wantConnected = true;
-    bus.emit('connection', 'connecting');
+    this._emitConn('connecting');
     try {
-      const server = await withTimeout(this.device.gatt.connect(), 15000, 'CykloComp neodpovida');
+      const server = await withTimeout(this.device.gatt.connect(), 15000, 'CykloComp neodpovídá');
+      if (!this.wantConnected) throw abortError();        // mezitim Zrusit / Odpojit
       const svc = await server.getPrimaryService(SERVICE_UUID);
       this.ch.tel = await svc.getCharacteristic(TELEMETRY_UUID);
       this.ch.cmd = await svc.getCharacteristic(COMMAND_UUID);
@@ -89,33 +104,45 @@ export class BleDevice {
         this.ch.sta.addEventListener('characteristicvaluechanged', this._onSta);
         await this.q.run(() => this.ch.sta.startNotifications());
       }
+      if (!this.wantConnected) throw abortError();
       this.connected = true;
-      bus.emit('connection', 'connected');
+      this._emitConn('connected');
       this._read('tel');
       if (this.ch.sta) this._read('sta');
     } catch (e) {
       this.connected = false;
-      bus.emit('connection', 'disconnected');
+      if (!this.reconnecting) this.wantConnected = false;   // prvni pripojeni selhalo -> vzdat, zadna smycka na pozadi
+      // zrusene / nedokoncene spojeni zavreme, at se nedokonci na pozadi
+      if (!this.wantConnected) { try { this.device?.gatt?.disconnect(); } catch { /* nic */ } }
+      this._emitConn(this.wantConnected ? 'connecting' : 'disconnected');
       throw e;
     }
   }
 
   async disconnect() {
     this.wantConnected = false;
-    if (this.device?.gatt?.connected) this.device.gatt.disconnect();
+    if (this.picking) globalThis.cyklo?.deviceCancel?.('ble');   // Mac aplikace: prestat hledat
+    // i behem rozpracovaneho gatt.connect() - jinak by se spojeni dokoncilo na pozadi
+    try { this.device?.gatt?.disconnect(); } catch { /* nic */ }
     this.connected = false;
-    bus.emit('connection', 'disconnected');
+    this._emitConn('disconnected');
   }
 
   async _disconnected() {
+    if (this.reconnecting) return;
     this.connected = false;
-    bus.emit('connection', this.wantConnected ? 'connecting' : 'disconnected');
+    this._emitConn(this.wantConnected ? 'connecting' : 'disconnected');
     // automaticke znovupripojeni (napr. telefon v kapse, chvilkovy vypadek)
+    this.reconnecting = true;
     let delay = 1000;
-    while (this.wantConnected && !this.connected) {
-      await sleep(delay);
-      if (!this.wantConnected) break;
-      try { await this.connect(); } catch { delay = Math.min(delay * 2, 30000); }
+    try {
+      while (this.wantConnected && !this.connected) {
+        await sleep(delay);
+        if (!this.wantConnected) break;
+        try { await this.connect(); } catch { delay = Math.min(delay * 2, 30000); }
+      }
+    } finally {
+      this.reconnecting = false;
     }
   }
 
@@ -148,7 +175,7 @@ export class BleDevice {
   }
 
   async send(cmd) {
-    if (!this.connected) throw new Error('CykloComp neni pripojen');
+    if (!this.connected) throw new Error('CykloComp není připojen');
     const data = enc.encode(cmd);
     const c = this.ch.cmd;
     return this.q.run(() => (c.writeValueWithResponse ? c.writeValueWithResponse(data) : c.writeValue(data)));

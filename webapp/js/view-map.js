@@ -1,7 +1,7 @@
 // MAPA - ziva poloha, projeta stopa, planovani trasy (BRouter), hledani mist,
 // import GPX, odeslani trasy + okolnich ulic do CykloCompu.
 /* global L */
-import { bus, $, toast, openModal, polylineLengthM, escapeHtml } from './util.js';
+import { bus, $, toast, openModal, polylineLengthM, escapeHtml, sleep } from './util.js';
 import { state } from './device.js';
 import { computeRoute, reducePoints, fetchStreets, flattenSegments, ROUTE_PROFILES } from './routing.js';
 import { loadPlan, savePlan, loadSettings, saveSettings } from './storage.js';
@@ -21,7 +21,10 @@ let planning = false;
 let follow = true;
 let debounce = null;
 let profile = loadSettings().routeProfile;
-let searchTimer = null;
+let searchSeq = 0;         // poradove cislo hledani - starsi odpovedi zahodime
+let lastSearchAt = 0;      // Nominatim: nejvys 1 dotaz za sekundu
+let lastQuery = '';
+let lastItems = [];
 
 export function initMap(el) {
   viewEl = el;
@@ -31,7 +34,7 @@ export function initMap(el) {
       <div class="map-top">
         <div class="map-search">
           ${icon('search')}
-          <input id="mSearch" type="search" placeholder="Hledat místo…" autocomplete="off" spellcheck="false">
+          <input id="mSearch" type="search" placeholder="Hledat místo… (Enter)" autocomplete="off" spellcheck="false" enterkeyhint="search">
         </div>
         <div class="search-res hidden" id="mResults"></div>
         <div class="stats">
@@ -98,21 +101,28 @@ export function initMap(el) {
   };
   $('#mGpx', el).onclick = () => $('#gpxFile').click();
   $('#gpxFile', el).onchange = importGpx;
+  // Hledame az po Enteru - pravidla Nominatimu (OpenStreetMap) zakazuji naseptavani pri psani.
   $('#mSearch', el).addEventListener('input', (e) => {
-    clearTimeout(searchTimer);
-    const q = e.target.value.trim();
-    if (q.length < 3) { hideResults(); return; }
-    searchTimer = setTimeout(() => search(q), 450);   // Nominatim: max 1 dotaz/s
+    if (e.target.value.trim() !== lastQuery) hideResults();
   });
   $('#mSearch', el).addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { clearTimeout(searchTimer); search(e.target.value.trim(), true); }
-    if (e.key === 'Escape') { e.target.value = ''; hideResults(); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const q = e.target.value.trim();
+      // druhy Enter na stejny dotaz = skok na prvni vysledek
+      if (q === lastQuery && lastItems.length && !$('#mResults').classList.contains('hidden')) goTo(lastItems[0]);
+      else search(q);
+    }
+    if (e.key === 'Escape') { searchSeq++; e.target.value = ''; lastQuery = ''; hideResults(); }
+  });
+  $('#mSearch', el).addEventListener('search', (e) => {    // krizek v policku
+    if (!e.target.value) { searchSeq++; lastQuery = ''; hideResults(); }
   });
 
   document.addEventListener('keydown', (e) => {
     if (!el.offsetParent || e.target.closest('input, textarea, select')) return;
     if (e.key === 'Escape' && planning) setPlanning(false);
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
   });
 
   renderProfiles();
@@ -182,18 +192,29 @@ function renderProfiles() {
 // ---------- hledani mist (OpenStreetMap Nominatim) ----------
 function hideResults() { $('#mResults')?.classList.add('hidden'); }
 
-async function search(q, jump = false) {
+async function search(q) {
   if (q.length < 2) return;
   const box = $('#mResults');
+  const my = ++searchSeq;
+  lastQuery = q;
+  lastItems = [];
+  box.innerHTML = '<div class="empty small">Hledám…</div>';
+  box.classList.remove('hidden');
   try {
+    const wait = lastSearchAt + 1100 - Date.now();
+    if (wait > 0) await sleep(wait);
+    if (my !== searchSeq) return;                // mezitim novy dotaz / Esc
+    lastSearchAt = Date.now();
     const c = map.getCenter();
     const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=cs&q=${encodeURIComponent(q)}`
       + `&viewbox=${c.lng - 2},${c.lat + 1.2},${c.lng + 2},${c.lat - 1.2}`;
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error(`hledání ${res.status}`);
     const items = await res.json();
-    if (!items.length) { box.innerHTML = '<div class="empty small">Nic nenalezeno</div>'; box.classList.remove('hidden'); return; }
-    if (jump) { goTo(items[0]); return; }
+    if (my !== searchSeq) return;
+    if (!items.length) { box.innerHTML = '<div class="empty small">Nic nenalezeno</div>'; return; }
+    if (items.length === 1) { goTo(items[0]); return; }
+    lastItems = items;
     box.innerHTML = items.map((it, i) => {
       const [name, ...rest] = it.display_name.split(', ');
       return `<button data-i="${i}"><b>${escapeHtml(name)}</b><span>${escapeHtml(rest.slice(0, 3).join(', '))}</span></button>`;
@@ -201,6 +222,8 @@ async function search(q, jump = false) {
     box.classList.remove('hidden');
     box.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => goTo(items[+b.dataset.i]); });
   } catch (e) {
+    if (my !== searchSeq) return;
+    hideResults();
     toast(`Hledání nefunguje: ${e.message}`);
   }
 }

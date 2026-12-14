@@ -1,6 +1,6 @@
 // Service worker: aplikace funguje offline (i v terenu bez signalu),
 // mapove dlazdice ktere uz jsi videl se pamatuji.
-const VERSION = 'cc-v2.1.0';
+const VERSION = 'cc-v2.1.1';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/util.js', 'js/ble.js', 'js/serial.js', 'js/protocol.js', 'js/demo.js', 'js/device.js',

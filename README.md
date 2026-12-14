@@ -111,6 +111,8 @@ Příkazy:
 - chování: `AP:0|1` (autopauza), `SENS:0|1` (BLE senzory), `AUTOOFF:<min>`, `ODO:<km>`, `SIM:0|1`, `PWROFF`, `INFO`
 - trasa: `RT:BEGIN` / `RT:P:lat,lng;…` / `RT:END` / `RT:CLEAR`
 - ulice: `MP:BEGIN` / `MP:P:…` / `MP:END` (segmenty oddělené `999,999`)
+- od firmwaru 2.0.1 odpoví `RT:END` / `MP:END` počtem přijatých bodů (`{"req":"RT:END","n":…}`
+  v bulk charakteristice, po USB řádek `BULK:…`) – appka podle toho po USB pozná ztracenou dávku a pošle trasu znovu
 - uložené jízdy: `SYNC:LIST`, `SYNC:SUM:<id>`, `SYNC:TRK:<id>:<strana>` (24 bodů/strana), `SYNC:DEL:<id>` →
   odpověď se přečte z bulk charakteristiky (appka čte, dokud `req` neodpovídá dotazu)
 

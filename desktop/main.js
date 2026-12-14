@@ -1,13 +1,14 @@
 // CykloComp pro Mac (a Windows / Linux) - okno s aplikaci CykloComp.
 // Je to ten samy kod jako webova appka (slozka webapp/), jen v samostatne
 // aplikaci: pripojeni k CykloCompu pres USB kabel (Web Serial) i Bluetooth.
-const { app, BrowserWindow, Menu, dialog, net, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, session, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 
 const WEB = app.isPackaged ? path.join(process.resourcesPath, 'web') : path.join(__dirname, '..', 'webapp');
-const ORIGIN = 'app://cyklocomp';
+const HOST = 'cyklocomp';
+const ORIGIN = `app://${HOST}`;
 const ESPRESSIF_VID = 0x303a;                 // nativni USB ESP32-C3
 const REFERER = 'https://github.com/alwwex/cyklopo-ta-';
 const SMOKE = process.env.CC_SMOKE_SHOT;     // test: vyfotit okno do souboru a skoncit
@@ -21,6 +22,11 @@ protocol.registerSchemesAsPrivileged([{
 if (!app.requestSingleInstanceLock()) app.quit();
 
 let win = null;
+
+// je adresa / origin z nasi aplikace (app://cyklocomp)?
+function isOurs(u) {
+  try { const x = new URL(u); return x.protocol === 'app:' && x.host === HOST; } catch { return false; }
+}
 
 // ---------- vyber USB portu (Web Serial) ----------
 const isEsp = (p) => {
@@ -43,31 +49,34 @@ async function choosePort(list, callback) {
   callback(response < pick.length ? pick[response].portId : '');
 }
 
+// nic zapojeno -> chvili cekame, jestli se CykloComp neobjevi (zapojeni kabelu). Vzdy jen jeden pozadavek.
+let serialWait = null;
+function endSerialWait(portId = '') {
+  const w = serialWait;
+  if (!w) return;
+  serialWait = null;
+  clearTimeout(w.timer);
+  w.ses.removeListener('serial-port-added', w.added);
+  w.callback(portId);
+}
+
 function setupDevices(ses) {
-  ses.on('select-serial-port', (event, portList, webContents, callback) => {
+  ses.on('select-serial-port', (event, portList, _webContents, callback) => {
     event.preventDefault();
+    endSerialWait('');                      // predchozi pozadavek (napr. dvojklik) uz neplati
     if (portList.length) { choosePort(portList, callback); return; }
-    // nic zapojeno - chvili pockame, jestli se CykloComp neobjevi (zapojeni kabelu)
-    let done = false;
-    const added = (_e, port) => {
-      if (done) return;
-      done = true;
-      ses.removeListener('serial-port-added', added);
-      callback(port.portId);
-    };
-    ses.on('serial-port-added', added);
-    setTimeout(() => {
-      if (done) return;
-      done = true;
-      ses.removeListener('serial-port-added', added);
-      callback('');
-    }, 8000);
+    const w = { ses, callback };
+    w.added = (_e, port) => { if (serialWait === w) endSerialWait(port.portId); };
+    w.timer = setTimeout(() => { if (serialWait === w) endSerialWait(''); }, 8000);
+    ses.on('serial-port-added', w.added);
+    serialWait = w;
   });
 
-  const allowed = new Set(['serial', 'bluetooth', 'clipboard-sanitized-write', 'clipboard-read']);
-  ses.setPermissionCheckHandler((_wc, permission, origin) => origin.startsWith(ORIGIN) && allowed.has(permission));
-  ses.setPermissionRequestHandler((wc, permission, cb) => cb(wc.getURL().startsWith(ORIGIN) && allowed.has(permission)));
-  ses.setDevicePermissionHandler((d) => d.origin.startsWith(ORIGIN) && (d.deviceType === 'serial' || d.deviceType === 'bluetooth'));
+  // screen-wake-lock = volba „Nezhasínat“ (displej nezhasne behem jizdy)
+  const allowed = new Set(['serial', 'bluetooth', 'clipboard-sanitized-write', 'clipboard-read', 'screen-wake-lock', 'fullscreen']);
+  ses.setPermissionCheckHandler((_wc, permission, origin) => isOurs(origin) && allowed.has(permission));
+  ses.setPermissionRequestHandler((wc, permission, cb, details) => cb(isOurs(details?.requestingUrl || wc.getURL()) && allowed.has(permission)));
+  ses.setDevicePermissionHandler((d) => isOurs(d.origin) && (d.deviceType === 'serial' || d.deviceType === 'bluetooth'));
 
   // mapove dlazdice a hledani (OpenStreetMap) chteji poznat, kdo se pta
   ses.webRequest.onBeforeSendHeaders(
@@ -80,28 +89,43 @@ function setupDevices(ses) {
 }
 
 // ---------- Bluetooth (Web Bluetooth) ----------
+// Electron posila 'select-bluetooth-device' opakovane, jak hledani nachazi zarizeni;
+// plati vzdy posledni callback. Stav drzime pro jedno hledani (bleReq).
+let bleReq = null;
+function endBleSearch(deviceId = '') {
+  const r = bleReq;
+  if (!r) return;
+  bleReq = null;
+  clearTimeout(r.timer);
+  clearTimeout(r.fallback);
+  if (r.callback) r.callback(deviceId);
+}
+
 function setupBluetooth(wc) {
-  let pending = null;
-  let timer = null;
   wc.on('select-bluetooth-device', (event, devices, callback) => {
     event.preventDefault();
-    pending = callback;
-    const dev = devices.find((d) => /cyklocomp/i.test(d.deviceName || ''));
-    if (dev) {
-      clearTimeout(timer);
-      timer = null;
-      pending = null;
-      callback(dev.deviceId);
-      return;
-    }
-    if (!timer) {
-      timer = setTimeout(() => {           // CykloComp se neozval - hledani zrusit
-        timer = null;
-        if (pending) { pending(''); pending = null; }
-      }, 20000);
+    if (!bleReq) bleReq = { timer: setTimeout(() => endBleSearch(''), 20000) };   // CykloComp se neozval
+    const r = bleReq;
+    r.callback = callback;
+    r.devices = devices;
+    const named = devices.find((d) => /cyklocomp/i.test(d.deviceName || ''));
+    if (named) { endBleSearch(named.deviceId); return; }
+    // seznam uz filtruje prohlizec (sluzba nebo jmeno CykloComp) - kdyz jmeno nedorazi, vezmeme prvni
+    if (devices.length && !r.fallback) {
+      r.fallback = setTimeout(() => { if (bleReq === r && r.devices.length) endBleSearch(r.devices[0].deviceId); }, 2000);
     }
   });
 }
+
+// appka hlasi zacatek hledani a Zrusit (pri cekani na kabel / Bluetooth)
+ipcMain.on('cc:device-request', (e, kind) => {
+  if (!isOurs(e.senderFrame?.url)) return;
+  if (kind === 'ble' && bleReq) { clearTimeout(bleReq.timer); clearTimeout(bleReq.fallback); bleReq = null; }
+});
+ipcMain.on('cc:device-cancel', (e, kind) => {
+  if (!isOurs(e.senderFrame?.url)) return;
+  if (kind === 'ble') endBleSearch(''); else endSerialWait('');
+});
 
 // ---------- okno ----------
 function createWindow() {
@@ -132,7 +156,7 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith(ORIGIN)) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
+    if (!isOurs(url)) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
   });
 
   win.loadURL(`${ORIGIN}/index.html${SMOKE ? '?demo' : ''}#ride`);
@@ -188,13 +212,28 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(() => {
-  protocol.handle('app', (req) => {
-    const url = new URL(req.url);
-    let p = decodeURIComponent(url.pathname);
-    if (p === '/' || p === '') p = '/index.html';
-    const file = path.normalize(path.join(WEB, p));
-    if (!file.startsWith(WEB)) return new Response('Nepovoleno', { status: 403 });
-    return net.fetch(pathToFileURL(file).toString());
+  // app://cyklocomp/... -> soubory webove appky (jen uvnitr slozky WEB)
+  protocol.handle('app', async (req) => {
+    let rel;
+    try {
+      const url = new URL(req.url);
+      if (url.host !== HOST) return new Response('Nenalezeno', { status: 404 });
+      rel = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response('Chybná adresa', { status: 400 });
+    }
+    if (rel.includes('\0')) return new Response('Chybná adresa', { status: 400 });
+    if (rel === '/' || rel === '') rel = '/index.html';
+    const file = path.resolve(WEB, `.${rel}`);
+    const inside = path.relative(WEB, file);
+    if (!inside || inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
+      return new Response('Nepovoleno', { status: 403 });
+    }
+    try {
+      return await net.fetch(pathToFileURL(file).toString());
+    } catch {
+      return new Response('Nenalezeno', { status: 404 });
+    }
   });
   setupDevices(session.defaultSession);
   app.setAboutPanelOptions({

@@ -13,6 +13,8 @@ GFX=$(ls -d "$LIBS"/Adafruit*GFX* | head -1)
 GPS=$(ls -d "$LIBS"/TinyGPS* | head -1)
 [ -d "$GFX" ] || { echo "Nenalezena Adafruit GFX v $LIBS"; exit 1; }
 [ -d "$GPS" ] || { echo "Nenalezena TinyGPSPlus v $LIBS"; exit 1; }
+# Adafruit GFX 2.x ma zdrojaky ve slozce src/, starsi verze v koreni
+[ -f "$GFX/src/Adafruit_GFX.cpp" ] && GFX="$GFX/src"
 
 g++ -std=c++17 -O1 -w -DARDUINO=10819 -DBOARD_PROFILE=1 \
   -Ishim -I"$GFX" -I"$GPS/src" \

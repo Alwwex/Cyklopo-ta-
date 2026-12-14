@@ -31,3 +31,16 @@ export const syncTag = (arg) => arg.split(':').slice(0, 3).join(':');
 export function parseJson(text) {
   try { return JSON.parse(text); } catch { return null; }
 }
+
+// "2.0.1" >= "2.0.0" ? (verze firmwaru ze STATUS)
+export function fwAtLeast(version, min) {
+  const a = String(version || '').split('.').map((x) => parseInt(x, 10) || 0);
+  const b = min.split('.').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return true;
+}
+
+// pripojovani zruseno uzivatelem (Zrusit / Odpojit behem pripojovani)
+export const abortError = () => new DOMException('Připojování zrušeno', 'AbortError');
