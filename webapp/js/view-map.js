@@ -1,9 +1,8 @@
-// MAPA - ziva poloha, projeta stopa, planovani trasy (BRouter), hledani mist,
-// import GPX, odeslani trasy + okolnich ulic do CykloCompu.
 /* global L */
 import { bus, $, toast, openModal, polylineLengthM, escapeHtml, sleep } from './util.js';
 import { state } from './device.js';
 import { computeRoute, reducePoints, fetchStreets, flattenSegments, ROUTE_PROFILES } from './routing.js';
+import { packStreets, fwAtLeast } from './protocol.js';
 import { loadPlan, savePlan, loadSettings, saveSettings } from './storage.js';
 import { icon } from './icons.js';
 
@@ -21,8 +20,8 @@ let planning = false;
 let follow = true;
 let debounce = null;
 let profile = loadSettings().routeProfile;
-let searchSeq = 0;         // poradove cislo hledani - starsi odpovedi zahodime
-let lastSearchAt = 0;      // Nominatim: nejvys 1 dotaz za sekundu
+let searchSeq = 0;
+let lastSearchAt = 0;
 let lastQuery = '';
 let lastItems = [];
 
@@ -57,12 +56,15 @@ export function initMap(el) {
       </div>
     </div>
     <div class="map-fab">
+      <button class="fab" id="fabZoomIn" type="button" title="Přiblížit mapu" aria-label="Přiblížit mapu">+</button>
+      <button class="fab" id="fabZoomOut" type="button" title="Oddálit mapu" aria-label="Oddálit mapu">−</button>
       <button class="fab" id="fabLayer" title="Vrstva mapy">${icon('layers')}</button>
       <button class="fab on" id="fabFollow" title="Sledovat polohu">${icon('locate')}</button>
     </div>`;
 
   map = L.map($('#map', el), { zoomControl: false, attributionControl: true }).setView([50.0755, 14.4378], 13);
-  if (wide()) L.control.zoom({ position: 'bottomright' }).addTo(map);
+  $('#fabZoomIn', el).onclick = () => map.zoomIn();
+  $('#fabZoomOut', el).onclick = () => map.zoomOut();
   setLayer(loadSettings().mapLayer);
   wpLayer = L.layerGroup().addTo(map);
   routeLine = L.polyline([], { color: '#3c8cff', weight: 6, opacity: 0.92 }).addTo(map);
@@ -101,7 +103,6 @@ export function initMap(el) {
   };
   $('#mGpx', el).onclick = () => $('#gpxFile').click();
   $('#gpxFile', el).onchange = importGpx;
-  // Hledame az po Enteru - pravidla Nominatimu (OpenStreetMap) zakazuji naseptavani pri psani.
   $('#mSearch', el).addEventListener('input', (e) => {
     if (e.target.value.trim() !== lastQuery) hideResults();
   });
@@ -109,13 +110,12 @@ export function initMap(el) {
     if (e.key === 'Enter') {
       e.preventDefault();
       const q = e.target.value.trim();
-      // druhy Enter na stejny dotaz = skok na prvni vysledek
       if (q === lastQuery && lastItems.length && !$('#mResults').classList.contains('hidden')) goTo(lastItems[0]);
       else search(q);
     }
     if (e.key === 'Escape') { searchSeq++; e.target.value = ''; lastQuery = ''; hideResults(); }
   });
-  $('#mSearch', el).addEventListener('search', (e) => {    // krizek v policku
+  $('#mSearch', el).addEventListener('search', (e) => {
     if (!e.target.value) { searchSeq++; lastQuery = ''; hideResults(); }
   });
 
@@ -189,7 +189,6 @@ function renderProfiles() {
   });
 }
 
-// ---------- hledani mist (OpenStreetMap Nominatim) ----------
 function hideResults() { $('#mResults')?.classList.add('hidden'); }
 
 async function search(q) {
@@ -203,7 +202,7 @@ async function search(q) {
   try {
     const wait = lastSearchAt + 1100 - Date.now();
     if (wait > 0) await sleep(wait);
-    if (my !== searchSeq) return;                // mezitim novy dotaz / Esc
+    if (my !== searchSeq) return;
     lastSearchAt = Date.now();
     const c = map.getCenter();
     const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=cs&q=${encodeURIComponent(q)}`
@@ -239,7 +238,6 @@ function goTo(it) {
   if (planning) { plan.waypoints.push({ lat: +it.lat, lng: +it.lon }); planChanged(); }
 }
 
-// ---------- planovani ----------
 function planChanged() {
   drawPlan();
   clearTimeout(debounce);
@@ -258,7 +256,6 @@ async function recompute() {
     Object.assign(plan, { route: r.coords, distanceM: r.distanceM, ascentM: r.ascentM, elevations: r.elevations, source: r.source });
   } catch (e) {
     toast(`Trasu se nepodařilo spočítat: ${e.message}`, 4000);
-    // nouzove: rovne cary mezi body
     Object.assign(plan, { route: plan.waypoints.slice(), distanceM: polylineLengthM(plan.waypoints), ascentM: 0, elevations: [], source: 'přímo' });
   }
   savePlan(plan);
@@ -321,22 +318,35 @@ async function importGpx(e) {
   toast(`Načteno ${route.length} bodů z GPX`);
 }
 
+let sending = false;
+
 async function sendToDevice() {
+  if (sending) { toast('Odesílání ještě běží…'); return; }
   if (plan.route.length < 2) { toast('Nejdřív naplánuj trasu (Plánovat) nebo načti GPX'); return; }
   if (state.conn !== 'connected') { toast('CykloComp není připojen'); return; }
+  sending = true;
   const m = openModal(`<h2>Odesílám do CykloCompu</h2><p class="muted" id="sendStep">Trasa…</p><div class="progress"><div id="sendBar"></div></div>`);
-  const bar = (p, txt) => { $('#sendBar').style.width = `${Math.round(p * 100)}%`; if (txt) $('#sendStep').textContent = txt; };
+  const fill = $('#sendBar'), step = $('#sendStep');
+  const bar = (p, txt) => { fill.style.width = `${Math.round(p * 100)}%`; if (txt) step.textContent = txt; };
+  const closeProgress = () => { if (fill.isConnected) m.close(); };
   try {
+    const detailed = fwAtLeast(state.status?.fw, '2.1.0');
     await state.dev.send('RT:CLEAR');
-    await state.dev.sendPoints(reducePoints(plan.route, 280), 'RT:P:', 'RT:BEGIN', 'RT:END', (p) => bar(p * 0.4, 'Trasa…'));
-    bar(0.45, 'Stahuji ulice z OpenStreetMap…');
+    await state.dev.sendPoints(reducePoints(plan.route, detailed ? 1180 : 280), 'RT:P:', 'RT:BEGIN', 'RT:END', (p) => bar(p * 0.3, 'Trasa…'));
+    bar(0.35, 'Stahuji ulice z OpenStreetMap… (může trvat i minutu)');
     let streets = [];
-    try { streets = flattenSegments(await fetchStreets(plan.route)); } catch (e) { console.warn(e); }
-    if (streets.length) await state.dev.sendPoints(streets, 'MP:P:', 'MP:BEGIN', 'MP:END', (p) => bar(0.5 + p * 0.5, `Ulice (${streets.length} bodů)…`));
-    m.close();
-    toast(streets.length ? 'Trasa i ulice jsou v CykloCompu ✓' : 'Trasa odeslána ✓ (ulice se nepodařilo stáhnout)', 3500);
+    try { streets = await fetchStreets(plan.route, detailed ? 13800 : 590); } catch (e) { console.warn(e); }
+    const progress = (p) => bar(0.5 + p * 0.5, `Ulice (${streets.length})…`);
+    if (streets.length && detailed) await state.dev.sendStreets(packStreets(streets), progress);
+    else if (streets.length) await state.dev.sendPoints(flattenSegments(streets), 'MP:P:', 'MP:BEGIN', 'MP:END', progress);
+    closeProgress();
+    if (!streets.length) toast('Trasa odeslána, ale ulice se nepodařilo stáhnout – zkus Odeslat znovu za chvíli', 5000);
+    else if (!detailed) toast('Trasa i ulice odeslány ✓ Pro podrobnou mapu s přiblížením nahraj firmware 2.1.0', 5000);
+    else toast('Trasa i ulice jsou v CykloCompu ✓', 3500);
   } catch (e) {
-    m.close();
+    closeProgress();
     toast(`Odeslání selhalo: ${e.message || e}`, 4000);
+  } finally {
+    sending = false;
   }
 }

@@ -11,6 +11,7 @@ const QUICK = [
 const HELP = [
   ['RIDE:START | STOP | PAUSE | RESUME', 'jízda'], ['RESET_TRIP', 'vynulovat trip'],
   ['SCREEN:0–3', 'obrazovka (jízda, statistiky, mapa, systém)'], ['THEME:0–2', 'noc / retro / den'],
+  ['ZOOM:+ | - | 0–4', 'přiblížení mapy (4 = celá trasa)'],
   ['BL:5–100', 'jas (CykloPCB)'], ['GAUGE:<km/h>', 'rozsah budíku'], ['CFG:FIELDS:a,b,c,d', 'dlaždice 0–13'],
   ['AP:0|1', 'autopauza'], ['SENS:0|1', 'BLE senzory'], ['AUTOOFF:<min>', 'automatické vypnutí'],
   ['ODO:<km>', 'odometr'], ['SIM:0|1', 'simulace GPS'], ['TIME:<unix>', 'hodiny'], ['SET_TZ:<h>', 'časové pásmo'],

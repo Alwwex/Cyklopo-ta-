@@ -1,9 +1,5 @@
-// Spolecne casti textoveho protokolu CykloCompu (stejne pro Bluetooth i USB kabel).
-
-// prikazy drzime pod 180 B - projdou i pri malem BLE MTU a vejdou se do bufferu firmwaru (256 B)
 export const MAX_CMD_LEN = 180;
 
-// Odeslani bodu trasy / ulic: BEGIN, pak davky "lat,lng;lat,lng;..." a END.
 export async function sendPoints(dev, points, prefix, beginCmd, endCmd, onProgress) {
   await dev.send(beginCmd);
   let buf = '';
@@ -25,14 +21,45 @@ export async function sendPoints(dev, points, prefix, beginCmd, endCmd, onProgre
   onProgress && onProgress(1);
 }
 
-// klic odpovedi na SYNC dotaz ("TRK:7:0", "SUM:7", "LIST" ...) - firmware ho vraci v poli "req"
+const num3 = (v) => String.fromCharCode(48 + ((v >> 12) & 63), 48 + ((v >> 6) & 63), 48 + (v & 63));
+
+export function packStreets(streets) {
+  let s = 90, n = -90, w = 180, e = -180;
+  for (const { pts } of streets) {
+    for (const p of pts) { s = Math.min(s, p.lat); n = Math.max(n, p.lat); w = Math.min(w, p.lng); e = Math.max(e, p.lng); }
+  }
+  const unit = Math.max(1, Math.ceil((Math.max(n - s, e - w) * 1e5) / 65000));
+  const k = 1e5 / unit;
+  const tokens = [];
+  for (const { cls, pts } of streets) {
+    tokens.push('!"#'[cls]);
+    for (const p of pts) tokens.push(num3(Math.round((p.lat - s) * k)) + num3(Math.round((p.lng - w) * k)));
+  }
+  const cmds = [];
+  let buf = '';
+  for (const t of tokens) {
+    if (5 + buf.length + t.length > MAX_CMD_LEN) { cmds.push(`MP:D:${buf}`); buf = ''; }
+    buf += t;
+  }
+  if (buf) cmds.push(`MP:D:${buf}`);
+  return { begin: `MP:BEGIN:${s.toFixed(5)},${w.toFixed(5)},${unit}`, cmds, count: tokens.length };
+}
+
+export async function sendPacked(dev, packed, onProgress) {
+  await dev.send(packed.begin);
+  for (let i = 0; i < packed.cmds.length; i++) {
+    await dev.send(packed.cmds[i]);
+    onProgress && onProgress((i + 1) / packed.cmds.length);
+  }
+  await dev.send('MP:END');
+}
+
 export const syncTag = (arg) => arg.split(':').slice(0, 3).join(':');
 
 export function parseJson(text) {
   try { return JSON.parse(text); } catch { return null; }
 }
 
-// "2.0.1" >= "2.0.0" ? (verze firmwaru ze STATUS)
 export function fwAtLeast(version, min) {
   const a = String(version || '').split('.').map((x) => parseInt(x, 10) || 0);
   const b = min.split('.').map((x) => parseInt(x, 10) || 0);
@@ -42,5 +69,4 @@ export function fwAtLeast(version, min) {
   return true;
 }
 
-// pripojovani zruseno uzivatelem (Zrusit / Odpojit behem pripojovani)
 export const abortError = () => new DOMException('Připojování zrušeno', 'AbortError');

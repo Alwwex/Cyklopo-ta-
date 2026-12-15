@@ -1,7 +1,7 @@
 // Web Bluetooth spojeni s CykloComp (Chrome / Edge na Androidu a na PC).
 // Protokol je stejny jako pro React Native appku - viz README v koreni repa.
 import { bus, sleep, withTimeout } from './util.js';
-import { sendPoints, syncTag, abortError } from './protocol.js';
+import { sendPoints, sendPacked, syncTag, abortError } from './protocol.js';
 
 export const SERVICE_UUID = 'a5c40001-2f0b-4f6e-9d3a-8c1e2b7d9f10';
 const TELEMETRY_UUID = 'a5c40002-2f0b-4f6e-9d3a-8c1e2b7d9f10';
@@ -199,6 +199,23 @@ export class BleDevice {
 
   sendPoints(points, prefix, beginCmd, endCmd, onProgress) {
     return sendPoints(this, points, prefix, beginCmd, endCmd, onProgress);
+  }
+
+  async sendStreets(packed, onProgress) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await sendPacked(this, packed, onProgress);
+      if (!this.ch.blk) return;
+      for (let i = 0; i < 30; i++) {
+        await sleep(60);
+        const v = await this.q.run(() => this.ch.blk.readValue());
+        let j = null;
+        try { j = JSON.parse(dec.decode(v)); } catch { continue; }
+        if (j.req !== 'MP:END') continue;
+        if (j.n === packed.count) return;
+        break;
+      }
+    }
+    throw new Error('Část ulic se po Bluetooth ztratila – zkus to znovu');
   }
 }
 

@@ -3,7 +3,7 @@
 // "STATUS:{...}" a odpovedi "BULK:{...}" - a prijima stejne textove prikazy.
 // Funguje v Chrome / Edge na Macu, Windows a Linuxu a v Mac aplikaci CykloComp.
 import { bus, sleep, withTimeout, toast } from './util.js';
-import { sendPoints, syncTag, parseJson, fwAtLeast, abortError } from './protocol.js';
+import { sendPoints, sendPacked, syncTag, parseJson, fwAtLeast, abortError } from './protocol.js';
 
 export const ESPRESSIF_VID = 0x303a;   // nativni USB ESP32-C3 (USB Serial/JTAG)
 const BAUD = 115200;                   // pro nativni USB je rychlost jen formalita
@@ -203,12 +203,20 @@ export class SerialDevice {
 
   // Trasa / ulice po davkach. Firmware 2.0.1+ po END potvrdi, kolik bodu prijal
   // (BULK:{"req":"RT:END","n":...}) - kdyz se neco po ceste ztratilo, posleme to znovu.
-  async sendPoints(points, prefix, beginCmd, endCmd, onProgress) {
+  sendPoints(points, prefix, beginCmd, endCmd, onProgress) {
+    return this._verified(endCmd, points.length, () => sendPoints(this, points, prefix, beginCmd, endCmd, onProgress));
+  }
+
+  sendStreets(packed, onProgress) {
+    return this._verified('MP:END', packed.count, () => sendPacked(this, packed, onProgress));
+  }
+
+  async _verified(endCmd, count, transfer) {
     const acks = !this.fw || fwAtLeast(this.fw, '2.0.1');
     for (let attempt = 1; ; attempt++) {
       let reply = acks ? this._expect(endCmd) : null;
       try {
-        await sendPoints(this, points, prefix, beginCmd, endCmd, onProgress);
+        await transfer();
       } catch (e) { reply?.cancel(); throw e; }
       if (!reply) return;
       let j = await reply.wait(1500);
@@ -218,8 +226,8 @@ export class SerialDevice {
         j = await reply.wait(1500);
       }
       if (!j || j.req === 'ERR') return;          // firmware bez potvrzeni (starsi nez 2.0.1)
-      if (j.n === points.length) return;
-      console.warn(`USB: ${endCmd} – CykloComp přijal ${j.n} z ${points.length} bodů`);
+      if (j.n === count) return;
+      console.warn(`USB: ${endCmd} – CykloComp přijal ${j.n} z ${count} bodů`);
       if (attempt >= 2) throw new Error('Část trasy se po USB ztratila – zkus to znovu');
     }
   }

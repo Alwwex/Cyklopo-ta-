@@ -89,6 +89,8 @@ export function initRide(el) {
         <div class="row ride-tools">
           <button class="btn ghost small" id="btnWake">${icon('sun')}<span>Nezhasínat</span></button>
           <button class="btn ghost small" id="btnScreen">${icon('screen')}<span>Obrazovka CykloCompu</span></button>
+          <button class="btn ghost small" id="btnDevOut" title="Oddálit mapu na displeji CykloCompu" aria-label="Oddálit mapu na displeji CykloCompu"><span>Mapa −</span></button>
+          <button class="btn ghost small" id="btnDevIn" title="Přiblížit mapu na displeji CykloCompu" aria-label="Přiblížit mapu na displeji CykloCompu"><span>Mapa +</span></button>
         </div>
       </div>
       <div class="tiles">
@@ -113,6 +115,12 @@ export function initRide(el) {
     send(`SCREEN:${scr}`).catch(() => {});
     if (state.status) state.status.scr = scr;
   };
+  const zoomDevice = (cmd) => {
+    send('SCREEN:2').then(() => send(cmd)).catch(() => {});
+    if (state.status) state.status.scr = 2;
+  };
+  $('#btnDevOut', root).onclick = () => zoomDevice('ZOOM:-');
+  $('#btnDevIn', root).onclick = () => zoomDevice('ZOOM:+');
   $('#liveOpen', root).onclick = () => bus.emit('goto', 'map');
   $('#liveFollow', root).onclick = () => {
     if (!live) return;

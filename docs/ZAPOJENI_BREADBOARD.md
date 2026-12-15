@@ -95,7 +95,7 @@ TX a RX se **kříží**: TX z GPS jde na RX v ESP a naopak. Rychlost je 9600 Bd
 |---|---|---|
 | MODE | **GP8** | další obrazovka / vypnout |
 | START | **GP9** | start-stop jízdy / vynulovat trip |
-| PAUZA | **GP10** | pauza nebo zpět / přepnout téma |
+| PAUZA | **GP10** | pauza nebo zpět / přepnout téma (na mapě: přiblížit / pauza) |
 
 ### Napájení
 

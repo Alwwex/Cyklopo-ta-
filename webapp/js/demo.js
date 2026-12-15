@@ -115,7 +115,7 @@ export class DemoDevice {
   _status(apa = false) {
     const s = this.s;
     bus.emit('status', {
-      fw: '2.0.0-demo', brd: 1, odo: +s.odo.toFixed(1), vb: 3960, chg: 0, thm: s.thm, bl: s.bl, ap: s.ap,
+      fw: '2.1.0-demo', brd: 1, odo: +s.odo.toFixed(1), vb: 3960, chg: 0, thm: s.thm, bl: s.bl, ap: s.ap,
       sen: s.sen, hrc: s.sen, csc: s.sen, grd: +(4 * Math.sin(this.t / 60)).toFixed(1),
       avg: s.tim ? +((s.dst / s.tim) * 3600).toFixed(1) : 0, hdp: 0.9, crs: Math.round(this.heading),
       scr: 0, tz: s.tz, aoff: s.aoff, gmax: s.gmax, sim: s.sim, apa: apa ? 1 : 0, fs: 1, rcur: s.rid ? this.nextId : 0, f: s.f,
@@ -180,6 +180,15 @@ export class DemoDevice {
   async bulk(arg) {
     await this.send(`SYNC:${arg}`);
     return this.bulkValue;
+  }
+
+  async sendStreets(packed, onProgress) {
+    await this.send(packed.begin);
+    for (let i = 0; i < packed.cmds.length; i++) {
+      await this.send(packed.cmds[i]);
+      onProgress && onProgress((i + 1) / packed.cmds.length);
+    }
+    await this.send('MP:END');
   }
 
   async sendPoints(points, prefix, beginCmd, endCmd, onProgress) {

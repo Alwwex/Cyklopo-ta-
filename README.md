@@ -64,6 +64,9 @@ cyklopočítači – barevný budík rychlosti a retro zelené LCD téma.
 | **START** (BTN2) | start / stop jízdy (po stopu souhrn jízdy) | vynulovat trip |
 | **PAUZA** (BTN3) | při jízdě pauza/pokračovat, jinak předchozí obrazovka | přepnout téma NOC → RETRO → DEN |
 
+Na obrazovce **MAPA** má PAUZA jinou roli: **krátce = přiblížit** (po nejbližším pohledu
+zase celá trasa), **dlouze = pauza/pokračovat** při jízdě (mimo jízdu přepne téma).
+
 První stisk při ztlumeném displeji jen rozsvítí.
 
 ### Obrazovky
@@ -73,7 +76,8 @@ První stisk při ztlumeném displeji jen rozsvítí.
    tep, kadence, baterie, do cíle).
 2. **STATISTIKY** – kompletní přehled jízdy + odometr.
 3. **MAPA** – trasa z appky, ulice z OpenStreetMap, projetá stopa, šipka směru,
-   „DO CÍLE“ a rychloměrný proužek jako na Game Boyi.
+   „DO CÍLE“ a rychloměrný proužek jako na Game Boyi. Pět přiblížení: 300 m, 600 m,
+   1,2 km, 2,5 km a celá trasa.
 4. **SYSTÉM** – GPS, poloha, HDOP, baterie, Bluetooth, senzory, verze.
 
 ### Co umí navíc proti v1
@@ -110,10 +114,12 @@ Service `a5c40001-2f0b-4f6e-9d3a-8c1e2b7d9f10`, charakteristiky `a5c4000X-…`:
 Příkazy:
 - jízda: `RIDE:START|STOP|PAUSE|RESUME`, `RESET_TRIP`
 - čas: `SET_TZ:<h>`, `TIME:<unix>`
-- displej: `SCREEN:<0-3>`, `THEME:<0-2>`, `BL:<5-100>`, `GAUGE:<km/h>`, `CFG:FIELDS:a,b,c,d` (0–13)
+- displej: `SCREEN:<0-3>`, `ZOOM:+|-|<0-4>` (mapa, 4 = celá trasa), `THEME:<0-2>`, `BL:<5-100>`, `GAUGE:<km/h>`, `CFG:FIELDS:a,b,c,d` (0–13)
 - chování: `AP:0|1` (autopauza), `SENS:0|1` (BLE senzory), `AUTOOFF:<min>`, `ODO:<km>`, `SIM:0|1`, `PWROFF`, `INFO`
 - trasa: `RT:BEGIN` / `RT:P:lat,lng;…` / `RT:END` / `RT:CLEAR`
 - ulice: `MP:BEGIN` / `MP:P:…` / `MP:END` (segmenty oddělené `999,999`)
+- ulice úsporně (firmware 2.1.0+): `MP:BEGIN:<lat>,<lng>,<krok>` (jihozápadní roh, krok v 1e-5°) / `MP:D:…` / `MP:END`;
+  `!` `"` `#` začíná hlavní silnici / ulici / cestu, bod je 6 znaků (3 lat + 3 lng, 6 bitů na znak od `0`)
 - od firmwaru 2.0.1 odpoví `RT:END` / `MP:END` počtem přijatých bodů (`{"req":"RT:END","n":…}`
   v bulk charakteristice, po USB řádek `BULK:…`) – appka podle toho po USB pozná ztracenou dávku a pošle trasu znovu
 - uložené jízdy: `SYNC:LIST`, `SYNC:SUM:<id>`, `SYNC:TRK:<id>:<strana>` (24 bodů/strana), `SYNC:DEL:<id>` →

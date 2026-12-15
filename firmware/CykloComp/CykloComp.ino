@@ -36,7 +36,7 @@
 #include <esp_sleep.h>
 #include <math.h>
 
-#define FW_VERSION "2.0.1"
+#define FW_VERSION "2.1.0"
 
 // ============================================================================
 // DESKA - vyber zapojeni
@@ -108,8 +108,8 @@
 #define STATUS_UUID       "a5c40004-2f0b-4f6e-9d3a-8c1e2b7d9f10"  // READ+NOTIFY 1x/5s
 #define BULK_UUID         "a5c40005-2f0b-4f6e-9d3a-8c1e2b7d9f10"  // READ (odpovedi SYNC)
 
-#define MAX_ROUTE_POINTS  300
-#define MAX_STREET_POINTS 600
+#define MAX_ROUTE_POINTS  1200
+#define MAX_STREET_POINTS 14000 // 4 B na bod
 #define BREADCRUMB_SIZE   200
 #define CMD_MAX_LEN       256
 #define CMD_QUEUE_LEN     48
@@ -144,6 +144,12 @@ struct Theme {
 struct GeoPoint {
   float lat;
   float lng;
+};
+
+// bod ulice ulozeny jako posun od rohu mapy; y == STREET_SEP = zacatek dalsi ulice, x = trida
+#define STREET_SEP 0xFFFF
+struct StreetPoint {
+  uint16_t y, x;
 };
 
 struct RoutePoint {
@@ -228,7 +234,7 @@ const Theme THEMES[NUM_THEMES] = {
     RGB565(4,8,16), RGB565(18,26,38), RGB565(40,54,74), RGB565(245,248,252), RGB565(130,146,168),
     RGB565(255,122,26), RGB565(60,210,100), RGB565(255,200,40), RGB565(240,60,60), RGB565(60,140,255),
     RGB565(20,28,40), RGB565(30,40,56), RGB565(40,220,90), RGB565(255,210,40), RGB565(240,50,50),
-    RGB565(16,22,32), RGB565(26,34,48), RGB565(78,92,112), RGB565(50,150,255), RGB565(10,40,90),
+    RGB565(16,22,32), RGB565(26,34,48), RGB565(104,120,144), RGB565(50,150,255), RGB565(10,40,90),
     RGB565(255,122,26), RGB565(255,255,255), RGB565(30,120,255) },
   // 1: RETRO - zelene LCD jako Game Boy
   { "RETRO",
@@ -333,8 +339,12 @@ int routePointCount = 0;
 bool routeValid = false;
 bool receivingRoute = false;
 
-GeoPoint streetPoints[MAX_STREET_POINTS];
+StreetPoint streetPoints[MAX_STREET_POINTS];
 int streetPointCount = 0;
+int streetRxCount = 0;                 // kolik polozek poslala appka (pro potvrzeni)
+double streetLat0 = 0, streetLng0 = 0; // jihozapadni roh
+double streetUnit = 1e-5;              // velikost kroku ve stupnich
+unsigned long mapRxMs = 0;
 bool receivingStreets = false;
 
 GeoPoint breadcrumb[BREADCRUMB_SIZE];
@@ -350,6 +360,10 @@ double lastMapDrawLat = 0, lastMapDrawLng = 0;
 bool haveLastMapDraw = false;
 int lastDrawnBreadcrumbCount = -1;
 MapTransform mapT;
+// sirka vyrezu mapy [m], 0 = cela trasa
+const uint16_t ZOOM_WINDOW_M[] = {300, 600, 1200, 2500, 0};
+#define NUM_ZOOMS 5
+uint8_t mapZoom = 1;
 int16_t mapAreaX = 2, mapAreaY = 90, mapAreaW = 236, mapAreaH = 228;
 
 // zaznam jizdy (LittleFS)
@@ -533,6 +547,8 @@ bool localClock(int &hh, int &mm) {
 }
 
 double distanceToDestinationAlongRoute();
+bool nearestOnRoute(double &offM, double &remainM);
+void finalizeRoute(); void setMapZoom(int z);
 
 void formatFieldValue(uint8_t idx, char* out, size_t outLen) {
   switch (idx) {
@@ -1472,7 +1488,11 @@ void handleButtons() {
   if (e2 == 1) { if (!recording) startRide(); else stopRide(); }
   else if (e2 == 2) { resetTrip(); }
 
-  if (e3 == 1) {
+  if (currentScreen == SCR_MAP && e3 == 1) {
+    setMapZoom(mapZoom == 0 ? NUM_ZOOMS - 1 : mapZoom - 1); // bliz, po nejblizsim zase cela trasa
+  } else if (currentScreen == SCR_MAP && e3 == 2 && recording) {
+    if (manualPaused) resumeRide(); else pauseRide();
+  } else if (e3 == 1) {
     if (recording) { if (manualPaused) resumeRide(); else pauseRide(); }
     else currentScreen = (currentScreen + NUM_SCREENS - 1) % NUM_SCREENS;
   } else if (e3 == 2) {
@@ -1701,11 +1721,11 @@ double niceGridStepM(double desiredM) {
   return 10000;
 }
 
-void llToScreen(double lat, double lng, int16_t &sx, int16_t &sy) {
+void llToScreen(double lat, double lng, int32_t &sx, int32_t &sy) {
   double dLatM = (lat - mapT.centerLat) * 111320.0;
   double dLngM = (lng - mapT.centerLng) * 111320.0 * mapT.lngScale;
-  sx = mapT.originX + (int16_t)lround(dLngM / mapT.metersPerPixel);
-  sy = mapT.originY - (int16_t)lround(dLatM / mapT.metersPerPixel);
+  sx = mapT.originX + (int32_t)lround(dLngM / mapT.metersPerPixel);
+  sy = mapT.originY - (int32_t)lround(dLatM / mapT.metersPerPixel);
 }
 
 bool computeOverviewTransform() {
@@ -1743,13 +1763,31 @@ bool computeOverviewTransform() {
   return true;
 }
 
-void computeTrackingTransform(double lat, double lng) {
-  const double WINDOW_M = 600.0;
+void computeWindowTransform(double lat, double lng, double windowM, int16_t shiftY) {
   mapT.centerLat = lat; mapT.centerLng = lng;
   mapT.lngScale = cos(lat * DEG_TO_RAD);
-  mapT.metersPerPixel = WINDOW_M / min(mapAreaW, mapAreaH);
+  mapT.metersPerPixel = windowM / min(mapAreaW, mapAreaH);
   mapT.originX = mapAreaX + mapAreaW / 2;
-  mapT.originY = mapAreaY + mapAreaH / 2 + 30; // jedeme "nahoru", vic vidime dopredu
+  mapT.originY = mapAreaY + mapAreaH / 2 + shiftY;
+}
+
+// Vyrez podle zvoleneho priblizeni. Bez polohy (nebo kdyz jsme od trasy daleko
+// a nejedeme) ukaze zacatek trasy, aby slo naplanovanou trasu prohlednout i doma.
+bool computeMapTransform(bool tracking) {
+  double windowM = ZOOM_WINDOW_M[mapZoom];
+  if (windowM <= 0) return computeOverviewTransform();
+  double offM, remainM;
+  bool onRoute = fx.valid && (!routeValid || (nearestOnRoute(offM, remainM) && offM < 3000));
+  if (tracking) computeWindowTransform(fx.lat, fx.lng, windowM, 30);
+  else if (onRoute) computeWindowTransform(fx.lat, fx.lng, windowM, 0);
+  else if (routeValid) computeWindowTransform(routePoints[0].lat, routePoints[0].lng, windowM, 0);
+  else return computeOverviewTransform();
+  return true;
+}
+
+void setMapZoom(int z) {
+  mapZoom = (uint8_t)constrain(z, 0, NUM_ZOOMS - 1);
+  mapStaticDrawn = false;
 }
 
 // Cohen-Sutherland - cara oriznuta na plochu mapy (ne jen "pricvaknuta" na okraj)
@@ -1793,7 +1831,7 @@ void drawMapScaleNorth() {
   int16_t sx0 = mapAreaX + 6;
   tft.fillRect(sx0, sy - 1, (int16_t)gridPx, 3, T->text);
   char lbl[16];
-  if (gridM >= 1000) snprintf(lbl, sizeof(lbl), "%.0f km", gridM / 1000.0);
+  if (gridM >= 1000) snprintf(lbl, sizeof(lbl), "%g km", gridM / 1000.0);
   else snprintf(lbl, sizeof(lbl), "%.0f m", gridM);
   drawStaticText(lbl, sx0, sy - 6, &FreeSans9pt7b, T->text, 0);
   int16_t nx = mapAreaX + mapAreaW - 14, ny = mapAreaY + 18;
@@ -1801,24 +1839,51 @@ void drawMapScaleNorth() {
   drawStaticText("N", nx, ny + 15, &FreeSansBold9pt7b, T->text, 1);
 }
 
+// silnejsi cara: rovnobezne cary kolmo na prevazujici smer
+void mapThickLine(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int w, uint16_t col) {
+  bool flat = abs(x1 - x0) > abs(y1 - y0);
+  for (int o = -(w / 2); o < w - w / 2; o++) {
+    if (flat) mapLine(x0, y0 + o, x1, y1 + o, col);
+    else mapLine(x0 + o, y0, x1 + o, y1, col);
+  }
+}
+
+// tridy: 0 = hlavni silnice, 1 = bezna ulice, 2 = cesta / cyklostezka.
+// Pri oddaleni se drobne cesty vynechaji, jinak by se slily do jedne plochy.
 void drawStreetsLayer() {
-  int16_t px = 0, py = 0;
-  bool have = false;
-  for (int i = 0; i < streetPointCount; i++) {
-    if (streetPoints[i].lat > 90.0f) { have = false; continue; }
-    int16_t sx, sy;
-    llToScreen(streetPoints[i].lat, streetPoints[i].lng, sx, sy);
-    if (have) mapLine(px, py, sx, sy, T->mapStreet);
-    px = sx; py = sy; have = true;
+  if (streetPointCount < 2) return;
+  double mpp = mapT.metersPerPixel;
+  uint16_t col[3] = {lerp565(T->mapStreet, T->text, 0.5f), T->mapStreet, lerp565(T->mapBg, T->mapStreet, 0.6f)};
+  int width[3];
+  width[0] = mpp < 2 ? 5 : mpp < 4 ? 3 : mpp < 12 ? 2 : 1;
+  width[1] = mpp < 2 ? 3 : mpp < 4 ? 2 : mpp < 12 ? 1 : 0;
+  width[2] = mpp < 6 ? 1 : 0;
+  float ky = (float)(streetUnit * 111320.0 / mpp);
+  float kx = (float)(ky * mapT.lngScale);
+  float cy = (float)((mapT.centerLat - streetLat0) / streetUnit);
+  float cx = (float)((mapT.centerLng - streetLng0) / streetUnit);
+  for (int cls = 2; cls >= 0; cls--) {
+    if (!width[cls]) continue;
+    int32_t px = 0, py = 0;
+    bool have = false, active = false;
+    for (int i = 0; i < streetPointCount; i++) {
+      const StreetPoint &p = streetPoints[i];
+      if (p.y == STREET_SEP) { active = p.x == cls; have = false; continue; }
+      if (!active) continue;
+      int32_t sx = mapT.originX + (int32_t)lroundf((p.x - cx) * kx);
+      int32_t sy = mapT.originY - (int32_t)lroundf((p.y - cy) * ky);
+      if (have) mapThickLine(px, py, sx, sy, width[cls], col[cls]);
+      px = sx; py = sy; have = true;
+    }
   }
 }
 
 void drawRouteLayer() {
   if (routePointCount < 1) return;
   for (int pass = 0; pass < 2; pass++) {
-    int16_t px = 0, py = 0;
+    int32_t px = 0, py = 0;
     for (int i = 0; i < routePointCount; i++) {
-      int16_t sx, sy;
+      int32_t sx, sy;
       llToScreen(routePoints[i].lat, routePoints[i].lng, sx, sy);
       if (i > 0) {
         if (pass == 0) {
@@ -1830,7 +1895,7 @@ void drawRouteLayer() {
       px = sx; py = sy;
     }
   }
-  int16_t sx, sy;
+  int32_t sx, sy;
   llToScreen(routePoints[0].lat, routePoints[0].lng, sx, sy);
   if (!outCode(sx, sy)) { tft.drawCircle(sx, sy, 6, T->ok); tft.drawCircle(sx, sy, 5, T->ok); }
   llToScreen(routePoints[routePointCount - 1].lat, routePoints[routePointCount - 1].lng, sx, sy);
@@ -1842,11 +1907,11 @@ void drawRouteLayer() {
 }
 
 void drawBreadcrumbLayerFull() {
-  int16_t px = 0, py = 0;
+  int32_t px = 0, py = 0;
   bool have = false;
   for (int i = 0; i < breadcrumbCount; i++) {
     int idx = (breadcrumbHead + i) % BREADCRUMB_SIZE;
-    int16_t sx, sy;
+    int32_t sx, sy;
     llToScreen(breadcrumb[idx].lat, breadcrumb[idx].lng, sx, sy);
     if (have) { mapLine(px, py, sx, sy, T->track); mapLine(px + 1, py, sx + 1, sy, T->track); }
     px = sx; py = sy; have = true;
@@ -1855,7 +1920,7 @@ void drawBreadcrumbLayerFull() {
 }
 
 void drawPositionArrow(double lat, double lng) {
-  int16_t cx, cy;
+  int32_t cx, cy;
   llToScreen(lat, lng, cx, cy);
   if (outCode(cx - 12, cy - 12) || outCode(cx + 12, cy + 12)) return;
   tft.fillCircle(cx, cy, 12, T->posArrow);
@@ -1868,19 +1933,44 @@ void drawPositionArrow(double lat, double lng) {
   tft.fillTriangle((int16_t)tipX, (int16_t)tipY, (int16_t)b2x, (int16_t)b2y, cx, cy, T->posArrow);
 }
 
-double distanceToDestinationAlongRoute() {
-  if (!routeValid || routePointCount < 2 || !fx.valid) return -1;
-  double best = 1e18; int bestIdx = 0;
-  for (int i = 0; i < routePointCount; i++) {
-    double d = TinyGPSPlus::distanceBetween(fx.lat, fx.lng, routePoints[i].lat, routePoints[i].lng);
-    if (d < best) { best = d; bestIdx = i; }
+// nejblizsi misto na trase: vzdalenost od ni a kolik po ni zbyva do cile [m]
+bool nearestOnRoute(double &offM, double &remainM) {
+  if (!routeValid || routePointCount < 2 || !fx.valid) return false;
+  float ky = 111320.0f, kx = 111320.0f * cosf((float)(fx.lat * DEG_TO_RAD));
+  float best = 1e18f, along = 0;
+  float ax = (float)(routePoints[0].lng - fx.lng) * kx, ay = (float)(routePoints[0].lat - fx.lat) * ky;
+  for (int i = 1; i < routePointCount; i++) {
+    float bx = (float)(routePoints[i].lng - fx.lng) * kx, by = (float)(routePoints[i].lat - fx.lat) * ky;
+    float dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    float t = len2 > 0 ? -(ax * dx + ay * dy) / len2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    float ex = ax + t * dx, ey = ay + t * dy, d2 = ex * ex + ey * ey;
+    if (d2 < best) {
+      best = d2;
+      along = routePoints[i - 1].cumDistM + t * (routePoints[i].cumDistM - routePoints[i - 1].cumDistM);
+    }
+    ax = bx; ay = by;
   }
-  double remain = routePoints[routePointCount - 1].cumDistM - routePoints[bestIdx].cumDistM;
-  if (remain < 0) remain = 0;
-  return (remain + best) / 1000.0;
+  offM = sqrtf(best);
+  remainM = max(0.0, (double)(routePoints[routePointCount - 1].cumDistM - along));
+  return true;
 }
 
-bool mapReceivingActive() { return receivingRoute || receivingStreets; }
+double distanceToDestinationAlongRoute() {
+  double offM, remainM;
+  if (!nearestOnRoute(offM, remainM)) return -1;
+  return (remainM + offM) / 1000.0;
+}
+
+// prijem trasy / ulic; kdyz se prenos prerusi (odpojeni), po 20 s se zase ukaze mapa
+bool mapReceivingActive() {
+  if ((receivingRoute || receivingStreets) && millis() - mapRxMs > 20000) {
+    if (receivingRoute) finalizeRoute();
+    receivingRoute = receivingStreets = false;
+    mapStaticDrawn = false;
+  }
+  return receivingRoute || receivingStreets;
+}
 
 void drawMapMessage(const char* msg) {
   if (!fldMapMsg.valid || strcmp(fldMapMsg.text, msg) != 0) {
@@ -1931,7 +2021,7 @@ void updateMapHeader() {
 
 void redrawMapFull(bool tracking) {
   tft.fillRect(mapAreaX, mapAreaY, mapAreaW, mapAreaH, T->mapBg);
-  drawMapGridScaleNorth();
+  if (streetPointCount < 2) drawMapGridScaleNorth(); // mrizka by se pletla s ulicemi
   drawStreetsLayer();
   drawRouteLayer();
   drawBreadcrumbLayerFull();
@@ -1953,10 +2043,10 @@ void updateMap() {
     if (!shouldRedraw) {
       double moved = TinyGPSPlus::distanceBetween(lastMapDrawLat, lastMapDrawLng, fx.lat, fx.lng);
       // gating: prekresluj jen pri skutecnem pohybu - jinak by mapa blikala
-      shouldRedraw = moved > 40.0 && filteredSpeedKmh > 3.0 && (now - lastMapDrawMs) > 3000;
+      shouldRedraw = moved > max(40.0, 15.0 * mapT.metersPerPixel) && filteredSpeedKmh > 3.0 && (now - lastMapDrawMs) > 3000;
     }
     if (shouldRedraw) {
-      computeTrackingTransform(fx.lat, fx.lng);
+      computeMapTransform(true);
       redrawMapFull(true);
       lastMapDrawMs = now; lastMapDrawLat = fx.lat; lastMapDrawLng = fx.lng;
       haveLastMapDraw = true; mapStaticDrawn = true;
@@ -1966,7 +2056,7 @@ void updateMap() {
                  TinyGPSPlus::distanceBetween(lastMapDrawLat, lastMapDrawLng, fx.lat, fx.lng) > 30.0 &&
                  (now - lastMapDrawMs) > 15000;
     if (!mapStaticDrawn || wasTrackingMode || moved) {
-      if (computeOverviewTransform()) {
+      if (computeMapTransform(false)) {
         redrawMapFull(false);
         mapStaticDrawn = true;
         lastMapDrawMs = now;
@@ -1980,7 +2070,7 @@ void updateMap() {
       // inkrementalni dokresleni posledniho useku stopy
       int idxPrev = (breadcrumbHead + breadcrumbCount - 2) % BREADCRUMB_SIZE;
       int idxNew = (breadcrumbHead + breadcrumbCount - 1) % BREADCRUMB_SIZE;
-      int16_t px, py, sx, sy;
+      int32_t px, py, sx, sy;
       llToScreen(breadcrumb[idxPrev].lat, breadcrumb[idxPrev].lng, px, py);
       llToScreen(breadcrumb[idxNew].lat, breadcrumb[idxNew].lng, sx, sy);
       mapLine(px, py, sx, sy, T->track);
@@ -2077,6 +2167,56 @@ int parsePointsChunk(const char* data, GeoPoint* geo, RoutePoint* rp, int count,
   return count;
 }
 
+void addStreetEntry(uint16_t y, uint16_t x) {
+  if (streetPointCount >= MAX_STREET_POINTS) return;
+  streetPoints[streetPointCount].y = y;
+  streetPoints[streetPointCount].x = x;
+  streetPointCount++;
+}
+
+// MP:BEGIN[:lat,lng,krok]  roh mapy a krok v 1e-5 stupne (jen pro MP:D)
+void beginStreets(const char* arg) {
+  receivingStreets = true;
+  streetPointCount = streetRxCount = 0;
+  double lat, lng; int unit;
+  if (sscanf(arg, ":%lf,%lf,%d", &lat, &lng, &unit) == 3 && unit > 0) {
+    streetLat0 = lat; streetLng0 = lng; streetUnit = unit * 1e-5;
+  }
+}
+
+// MP:D - '!' '"' '#' zacina ulici tridy 0/1/2, bod = 6 znaku (3 lat + 3 lng, 6 bitu na znak od '0')
+void parseStreetsPacked(const char* p) {
+  while (*p) {
+    if (*p >= '!' && *p <= '#') { addStreetEntry(STREET_SEP, *p - '!'); streetRxCount++; p++; continue; }
+    uint32_t v[2] = {0, 0};
+    for (int i = 0; i < 6; i++) {
+      if (p[i] < '0' || p[i] > 'o') return;
+      v[i / 3] = (v[i / 3] << 6) | (uint32_t)(p[i] - '0');
+    }
+    if (v[0] < STREET_SEP && v[1] <= 0xFFFF) addStreetEntry(v[0], v[1]);
+    streetRxCount++;
+    p += 6;
+  }
+}
+
+// MP:P - puvodni textovy format starsich aplikaci (oddelovac ulic 999,999)
+void parseStreetsText(const char* data) {
+  GeoPoint g[32];
+  int n = parsePointsChunk(data, g, nullptr, 0, 32);
+  for (int i = 0; i < n; i++) {
+    streetRxCount++;
+    if (g[i].lat > 90.0f) { addStreetEntry(STREET_SEP, 1); continue; }
+    if (streetPointCount == 0) {
+      streetUnit = 1e-5;
+      streetLat0 = g[i].lat - 0.32; streetLng0 = g[i].lng - 0.32;
+      addStreetEntry(STREET_SEP, 1);
+    }
+    long y = lround((g[i].lat - streetLat0) / streetUnit), x = lround((g[i].lng - streetLng0) / streetUnit);
+    if (y >= 0 && y < STREET_SEP && x >= 0 && x <= 0xFFFF) addStreetEntry(y, x);
+    else addStreetEntry(STREET_SEP, 1);
+  }
+}
+
 void saveFieldConfigToNvs() {
   for (int i = 0; i < 4; i++) {
     char k[4] = {'f', (char)('0' + i), 0, 0};
@@ -2140,6 +2280,7 @@ void handleSync(const char* arg) {
 
 void handleCommand(const char* cmd) {
   lastActivityMs = millis();
+  if (!strncmp(cmd, "RT:", 3) || !strncmp(cmd, "MP:", 3)) mapRxMs = millis();
   if (!strcmp(cmd, "RIDE:START")) { startRide(); }
   else if (!strcmp(cmd, "RIDE:STOP")) { stopRide(); }
   else if (!strcmp(cmd, "RIDE:PAUSE")) { pauseRide(); }
@@ -2157,6 +2298,11 @@ void handleCommand(const char* cmd) {
   else if (!strncmp(cmd, "SCREEN:", 7)) {
     int n = atoi(cmd + 7);
     if (n >= 0 && n < NUM_SCREENS) currentScreen = (uint8_t)n;
+  }
+  else if (!strncmp(cmd, "ZOOM:", 5)) {
+    if (cmd[5] == '+') setMapZoom(mapZoom - 1);
+    else if (cmd[5] == '-') setMapZoom(mapZoom + 1);
+    else setMapZoom(atoi(cmd + 5));
   }
   else if (!strncmp(cmd, "CFG:FIELDS:", 11)) {
     int a, b, c, d;
@@ -2200,10 +2346,11 @@ void handleCommand(const char* cmd) {
   else if (!strcmp(cmd, "RT:BEGIN")) { receivingRoute = true; routePointCount = 0; routeValid = false; }
   else if (!strncmp(cmd, "RT:P:", 5)) { routePointCount = parsePointsChunk(cmd + 5, nullptr, routePoints, routePointCount, MAX_ROUTE_POINTS); }
   else if (!strcmp(cmd, "RT:END")) { receivingRoute = false; finalizeRoute(); ackPoints("RT:END", routePointCount); }
-  else if (!strcmp(cmd, "RT:CLEAR")) { routePointCount = 0; routeValid = false; mapStaticDrawn = false; }
-  else if (!strcmp(cmd, "MP:BEGIN")) { receivingStreets = true; streetPointCount = 0; }
-  else if (!strncmp(cmd, "MP:P:", 5)) { streetPointCount = parsePointsChunk(cmd + 5, streetPoints, nullptr, streetPointCount, MAX_STREET_POINTS); }
-  else if (!strcmp(cmd, "MP:END")) { receivingStreets = false; mapStaticDrawn = false; ackPoints("MP:END", streetPointCount); }
+  else if (!strcmp(cmd, "RT:CLEAR")) { routePointCount = 0; routeValid = false; streetPointCount = 0; mapStaticDrawn = false; }
+  else if (!strncmp(cmd, "MP:BEGIN", 8)) { beginStreets(cmd + 8); }
+  else if (!strncmp(cmd, "MP:D:", 5)) { parseStreetsPacked(cmd + 5); }
+  else if (!strncmp(cmd, "MP:P:", 5)) { parseStreetsText(cmd + 5); }
+  else if (!strcmp(cmd, "MP:END")) { receivingStreets = false; mapStaticDrawn = false; ackPoints("MP:END", streetRxCount); }
 }
 
 void processQueuedCommands() {
